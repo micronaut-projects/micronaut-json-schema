@@ -6,10 +6,6 @@ plugins {
     id("io.micronaut.build.internal.json-schema-base")
 }
 
-repositories {
-    mavenCentral()
-}
-
 configurations {
     beanGenerator {
         canBeResolved = true
