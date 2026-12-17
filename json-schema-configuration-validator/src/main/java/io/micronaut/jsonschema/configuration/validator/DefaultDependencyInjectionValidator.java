@@ -250,7 +250,7 @@ public final class DefaultDependencyInjectionValidator implements DependencyInje
         }
         try {
             return reference.isEnabled(beanContext);
-        } catch (IllegalStateException e) {
+        } catch (RuntimeException e) {
             if (!isPreStartBeanLookupFailure(beanContext, e)) {
                 throw e;
             }

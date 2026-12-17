@@ -265,6 +265,19 @@ class DependencyInjectionValidatorTest {
     }
 
     @Test
+    void wrappedConditionFailureBeforeContextIsRunningIsSkipped() {
+        RuntimeException failure = new RuntimeException("Condition failed",
+            new IllegalStateException("Cannot resolve beans until the context is running"));
+        ConfigurableBeanContext beanContext = beanContextProxy(List.of(
+            enablementFailureReferenceProxy("com.example.runtime.WrappingConditionBeanDefinition", failure)
+        ));
+
+        Set<DependencyInjectionError> errors = assertDoesNotThrow(() -> validator.validate(beanContext));
+
+        assertTrue(errors.isEmpty(), () -> "Expected the reference to be skipped, got: " + errors);
+    }
+
+    @Test
     void unrelatedConditionFailureBeforeContextIsRunningIsStillReported() {
         IllegalStateException failure = new IllegalStateException("Invalid configuration for the condition");
         ConfigurableBeanContext beanContext = beanContextProxy(List.of(
