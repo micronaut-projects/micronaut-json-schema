@@ -243,7 +243,18 @@ public final class DefaultDependencyInjectionValidator implements DependencyInje
         if (matchesSuppressionPattern(beanTypeName)) {
             return false;
         }
-        return reference.isEnabled(beanContext);
+        try {
+            return reference.isEnabled(beanContext);
+        } catch (IllegalStateException e) {
+            if (beanContext.isRunning()) {
+                throw e;
+            }
+            // A condition that looks up a bean, as Condition implementations may, can only be evaluated once the
+            // context is running. Metadata validation never starts the context, so whether the bean is a
+            // candidate is unknown here: leave it out rather than report the condition as a failure.
+            LOG.debug("Skipping bean definition reference {}: its requirements need a running context", reference.getBeanDefinitionName(), e);
+            return false;
+        }
     }
 
     private boolean isSuppressedReferenceLoadFailure(String referenceName, Throwable throwable) {

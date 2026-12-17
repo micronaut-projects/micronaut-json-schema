@@ -252,6 +252,41 @@ class DependencyInjectionValidatorTest {
     }
 
     @Test
+    void conditionThatLooksUpABeanIsNotReportedAsAFailure() {
+        Set<DependencyInjectionError> errors = validate("bean-lookup-condition", Map.of());
+
+        assertFalse(errors.stream().anyMatch(e -> e.bean().contains("FixtureBeanLookupCondition")
+                || e.rootBean().contains("FixtureBeanLookupCondition")
+                || e.message().contains("Cannot resolve beans until the context is running")),
+            () -> "Expected a condition that needs a running context to be skipped, got: " + errors);
+    }
+
+    @Test
+    void conditionFailureOnRunningContextIsStillReported() {
+        IllegalStateException failure = new IllegalStateException("Condition failed");
+        ConfigurableBeanContext beanContext = runningBeanContextProxy(List.of(
+            enablementFailureReferenceProxy("com.example.runtime.FailingConditionBeanDefinition", failure)
+        ));
+
+        Set<DependencyInjectionError> errors = assertDoesNotThrow(() -> validator.validate(beanContext));
+
+        assertEquals(1, errors.size(), () -> "Expected the condition failure to be reported, got: " + errors);
+        assertTrue(errors.iterator().next().message().contains("Condition failed"), () -> "Unexpected errors: " + errors);
+    }
+
+    @Test
+    void conditionFailureBeforeContextIsRunningIsSkipped() {
+        IllegalStateException failure = new IllegalStateException("Cannot resolve beans until the context is running");
+        ConfigurableBeanContext beanContext = beanContextProxy(List.of(
+            enablementFailureReferenceProxy("com.example.runtime.BeanLookupConditionBeanDefinition", failure)
+        ));
+
+        Set<DependencyInjectionError> errors = assertDoesNotThrow(() -> validator.validate(beanContext));
+
+        assertTrue(errors.isEmpty(), () -> "Expected the reference to be skipped, got: " + errors);
+    }
+
+    @Test
     void startupListenerFailureIsReported() {
         Set<DependencyInjectionError> errors = validate("startup-listener", Map.of());
         assertFalse(errors.isEmpty());
@@ -711,6 +746,40 @@ class DependencyInjectionValidatorTest {
         return (ConfigurableBeanContext) Proxy.newProxyInstance(
             DependencyInjectionValidatorTest.class.getClassLoader(),
             new Class<?>[] {ConfigurableBeanContext.class},
+            handler
+        );
+    }
+
+    private static ConfigurableBeanContext runningBeanContextProxy(Collection<BeanDefinitionReference<Object>> references) {
+        InvocationHandler handler = (proxy, method, args) -> switch (method.getName()) {
+            case "configure" -> null;
+            case "isRunning" -> true;
+            case "getBeanDefinitionReferences" -> references;
+            case "getDisabledBeans" -> List.of();
+            default -> defaultValue(method.getReturnType());
+        };
+        return (ConfigurableBeanContext) Proxy.newProxyInstance(
+            DependencyInjectionValidatorTest.class.getClassLoader(),
+            new Class<?>[] {ConfigurableBeanContext.class},
+            handler
+        );
+    }
+
+    @SuppressWarnings("unchecked")
+    private static BeanDefinitionReference<Object> enablementFailureReferenceProxy(
+        String beanDefinitionName,
+        RuntimeException enablementFailure
+    ) {
+        InvocationHandler handler = (proxy, method, args) -> switch (method.getName()) {
+            case "getBeanDefinitionName" -> beanDefinitionName;
+            case "getBeanType" -> Object.class;
+            case "isPresent" -> true;
+            case "isEnabled" -> throw enablementFailure;
+            default -> defaultValue(method.getReturnType());
+        };
+        return (BeanDefinitionReference<Object>) Proxy.newProxyInstance(
+            DependencyInjectionValidatorTest.class.getClassLoader(),
+            new Class<?>[] {BeanDefinitionReference.class},
             handler
         );
     }
