@@ -86,6 +86,11 @@ import java.util.stream.Stream;
 @Singleton
 public final class DefaultDependencyInjectionValidator implements DependencyInjectionValidator {
     private static final String DISCOVERY_SENTINEL = "<bean-definition-discovery>";
+    /**
+     * The message of the {@link IllegalStateException} a bean context throws when a bean is looked up before it is
+     * running, as a {@link io.micronaut.context.condition.Condition} may do.
+     */
+    private static final String PRE_START_BEAN_LOOKUP_MESSAGE = "Cannot resolve beans until the context is running";
     private static final Logger LOG = LoggerFactory.getLogger(DefaultDependencyInjectionValidator.class);
     private static final String METHOD_INJECTION_POINT_PREFIX = "method ";
     private static final List<String> DEFAULT_SUPPRESSED_CLASS_PATTERNS = List.of(
@@ -246,7 +251,7 @@ public final class DefaultDependencyInjectionValidator implements DependencyInje
         try {
             return reference.isEnabled(beanContext);
         } catch (IllegalStateException e) {
-            if (beanContext.isRunning()) {
+            if (!isPreStartBeanLookupFailure(beanContext, e)) {
                 throw e;
             }
             // A condition that looks up a bean, as Condition implementations may, can only be evaluated once the
@@ -255,6 +260,30 @@ public final class DefaultDependencyInjectionValidator implements DependencyInje
             LOG.debug("Skipping bean definition reference {}: its requirements need a running context", reference.getBeanDefinitionName(), e);
             return false;
         }
+    }
+
+    /**
+     * Whether the failure is a bean lookup on a context that is not running yet, which only a condition evaluated
+     * before startup causes. Any other failure, an {@link IllegalStateException} a condition throws for invalid
+     * configuration included, is not.
+     *
+     * @param beanContext The bean context being validated
+     * @param failure     The failure
+     * @return Whether it leaves undecided, before startup, whether a bean is a candidate
+     */
+    private static boolean isPreStartBeanLookupFailure(BeanContext beanContext, Throwable failure) {
+        if (beanContext.isRunning()) {
+            return false;
+        }
+        Throwable current = failure;
+        int depth = 0;
+        while (current != null && depth++ < 6) {
+            if (current instanceof IllegalStateException && PRE_START_BEAN_LOOKUP_MESSAGE.equals(current.getMessage())) {
+                return true;
+            }
+            current = current.getCause() == current ? null : current.getCause();
+        }
+        return false;
     }
 
     private boolean isSuppressedReferenceLoadFailure(String referenceName, Throwable throwable) {
@@ -444,6 +473,12 @@ public final class DefaultDependencyInjectionValidator implements DependencyInje
         try {
             target = resolveBeanDefinition(state.beanContext(), argument, Qualifiers.forArgument(argument));
         } catch (Exception e) {
+            if (isPreStartBeanLookupFailure(state.beanContext(), e)) {
+                // a candidate has a condition that can only be evaluated once the context is running, so whether
+                // the dependency is satisfied is unknown before startup
+                LOG.debug("Skipping dependency {} of {}: a candidate's requirements need a running context", argument, current.getName(), e);
+                return Optional.empty();
+            }
             addError(
                 root,
                 argument,

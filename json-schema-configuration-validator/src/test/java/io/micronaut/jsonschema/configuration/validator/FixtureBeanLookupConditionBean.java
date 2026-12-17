@@ -1,9 +1,9 @@
 package io.micronaut.jsonschema.configuration.validator;
 
-import io.micronaut.context.annotation.Context;
 import io.micronaut.context.annotation.Requires;
+import jakarta.inject.Singleton;
 
-@Context
+@Singleton
 @Requires(env = "di-validator-test")
 @Requires(property = "spec.name", value = "bean-lookup-condition")
 @Requires(condition = FixtureBeanLookupCondition.class)
