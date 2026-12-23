@@ -15,5 +15,5 @@ case class Llama(
     name: String,
     @JsonPropertyDescription("The age")
     @PositiveOrZero // <3>
-    age: Int
+    age: Integer
 )
