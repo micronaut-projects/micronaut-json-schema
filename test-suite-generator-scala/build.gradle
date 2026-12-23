@@ -1,0 +1,47 @@
+import io.micronaut.build.internal.generator.BeanGeneratorTask
+
+plugins {
+    id("io.micronaut.build.internal.test-suite-scala")
+    id("io.micronaut.build.internal.test-suite-generator")
+}
+
+dependencies {
+    implementation(projects.micronautJsonSchemaGenerator)
+    implementation(mnSerde.micronaut.serde.jackson)
+    implementation(mnValidation.validation)
+
+    api(projects.micronautJsonSchemaAnnotations)
+
+    // The generated Java beans are compiled in the main source set with the Java annotation processors.
+    annotationProcessor(mn.micronaut.inject.java)
+    annotationProcessor(mnSerde.micronaut.serde.processor)
+
+    testRuntimeOnly(mnLogging.logback.classic)
+}
+
+// The generator has no Scala target: the Scala tests consume the generated Java beans.
+def beanGenerator = tasks.register("generateAnimals", BeanGeneratorTask) {
+    language = "java"
+    classpath.from(configurations.beanGenerator)
+    jsonFile.convention(schemaFixturesDir.file("animal.schema.json"))
+    outputDirectory.convention(layout.buildDirectory.dir("generated/jsonSchema"))
+    packageName.convention("io.micronaut.jsonschema.generator.animals")
+}
+
+def refGenerator = tasks.register("generateRef", BeanGeneratorTask) {
+    language = "java"
+    classpath.from(configurations.beanGenerator)
+    inputDirectory.convention(schemaFixturesDir.dir("ref"))
+    outputDirectory.convention(layout.buildDirectory.dir("generated/jsonSchema"))
+    packageName.convention("io.micronaut.jsonschema.generator.ref")
+    acceptedUrlPatterns.convention(["^http://127\\.0\\.0\\.1:38080/[^?]+\\.json(#.*)?\$"])
+    usesService(mockSchemaServer)
+    doFirst { mockSchemaServer.get() } // force eager start before the subprocess runs
+}
+
+sourceSets {
+    main {
+        java.srcDir(beanGenerator.map(BeanGeneratorTask::getGeneratedSourcesDirectory))
+        java.srcDir(refGenerator.map(BeanGeneratorTask::getGeneratedSourcesDirectory))
+    }
+}

@@ -8,6 +8,10 @@ tasks.withType(JavaCompile).configureEach {
 tasks.withType(GroovyCompile).configureEach {
     options.compilerArgs.add("-Amicronaut.jsonschema.baseUri=https://example.com/schemas") // (1)
 }
+// For Scala
+tasks.withType(ScalaCompile).configureEach {
+    scalaCompileOptions.additionalParameters.add("-P:micronaut-scala:micronaut.jsonschema.baseUri=https://example.com/schemas") // (1)
+}
 // For KSP
 ksp {
     arg("micronaut.jsonschema.baseUri", "https://example.com/schemas") // (1)

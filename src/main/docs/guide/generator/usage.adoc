@@ -6,7 +6,7 @@ snippet::io.micronaut.jsonschema.generator.usage.RuntimeGenerationTest[project-b
 <2> The input file name does not need to be specified. It is usually extracted from the given URL, file, or folder. This name might be used while deciding on the same of the top level schema if there is no `title` available in the schema.
 <3> Calling the ``SourceGenerator``'s `generate(SourceGeneratorConfig config)` function will generate beans inside the given config's output location. The function will return the generated File object of the top level schema when there is a single input schema. Otherwise (a folder of schemas), the function would return null regardless of generation completion status.
 
-NOTE: The generator produces Java or Kotlin sources (`"JAVA"` or `"KOTLIN"`). Groovy and Python applications consume the generated Java beans as ordinary classes on the classpath.
+NOTE: The generator produces Java or Kotlin sources (`"JAVA"` or `"KOTLIN"`). Groovy, Python and Scala applications consume the generated Java beans as ordinary classes on the classpath.
 
 The `SourceGeneratorConfigBuilder` methods are similar to that of `BeanGeneratorTask`'s configuration explained in the previous section. There are explained below:
 
