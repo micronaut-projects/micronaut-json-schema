@@ -24,7 +24,7 @@ def beanGenerator = tasks.register("generateAnimals", BeanGeneratorTask) {
     language = "java"
     classpath.from(configurations.beanGenerator)
     jsonFile.convention(schemaFixturesDir.file("animal.schema.json"))
-    outputDirectory.convention(layout.buildDirectory.dir("generated/jsonSchema"))
+    outputDirectory.convention(layout.buildDirectory.dir("generated/animals"))
     packageName.convention("io.micronaut.jsonschema.generator.animals")
 }
 
@@ -32,7 +32,7 @@ def refGenerator = tasks.register("generateRef", BeanGeneratorTask) {
     language = "java"
     classpath.from(configurations.beanGenerator)
     inputDirectory.convention(schemaFixturesDir.dir("ref"))
-    outputDirectory.convention(layout.buildDirectory.dir("generated/jsonSchema"))
+    outputDirectory.convention(layout.buildDirectory.dir("generated/ref"))
     packageName.convention("io.micronaut.jsonschema.generator.ref")
     acceptedUrlPatterns.convention(["^http://127\\.0\\.0\\.1:38080/[^?]+\\.json(#.*)?\$"])
     usesService(mockSchemaServer)

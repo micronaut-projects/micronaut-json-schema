@@ -8,7 +8,6 @@ dependencies {
     testImplementation(projects.micronautJsonSchemaAnnotations)
     testImplementation(projects.micronautJsonSchemaConfigurationValidator)
     testImplementation(projects.micronautJsonSchemaValidation)
-    testImplementation(projects.testSuiteValidatorTck)
     testImplementation(mnValidation.validation)
     testImplementation(mnSerde.micronaut.serde.jackson)
 
