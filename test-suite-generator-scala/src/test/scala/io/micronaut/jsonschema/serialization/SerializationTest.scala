@@ -39,10 +39,10 @@ class SerializationTest(objectMapper: ObjectMapper):
         "Website": "www.website.com",
         "Summary": "Summary of something"
       }
-      """.replaceAll("\\s", "")
+      """
     val achievement = jsonMapper.readValue(inputData, classOf[Achievement])
 
-    assertEquals(inputData, objectMapper.writeValueAsString(achievement))
+    assertEquals(jsonMapper.readTree(inputData), jsonMapper.readTree(objectMapper.writeValueAsString(achievement)))
 
   // tag::serialization[]
   @Test
