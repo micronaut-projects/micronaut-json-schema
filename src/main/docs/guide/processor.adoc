@@ -1,6 +1,6 @@
 This section explains the processes involved for creating JSON schema from Beans.
 
-[.lang-scala]
+[.multi-language-text.lang-scala]
 --
 NOTE: In Scala, declare the properties of a bean with Java types: `java.util.List`, `java.util.Set` or `java.util.Map` for collections, and a `@Nullable` property, for example of type `java.lang.Double`, for an optional value. Scala collections and `Option` are described as objects with properties such as `empty`, not as arrays or optional values.
 --
