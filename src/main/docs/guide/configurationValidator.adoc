@@ -215,7 +215,10 @@ For `@EachProperty` schemas, the `prefix` is the fully qualified entry prefix (f
 
 The following example requires `datasources.default.url` when `jpa.default.properties` is present:
 
-snippet::io.micronaut.jsonschema.test.ConfigurationRuleExample[tags=rule]
+snippet::io.micronaut.jsonschema.test.ConfigurationRuleExample[tags=rule, languages="java,kotlin,groovy,python"]
+
+[.lang-typescript]
+NOTE: Write a rule in Java. `ServiceLoader` creates it outside the application context, and the CLI runs it without an application, where no event loop runs TypeScript.
 
 To register the rule, add a `ServiceLoader` entry:
 

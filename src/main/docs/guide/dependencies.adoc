@@ -2,6 +2,9 @@ In order to create JSON Schema from beans, add Micronaut JSON Schema processor t
 
 dependency:micronaut-json-schema-processor[scope="annotationProcessor", groupId="io.micronaut.jsonschema"]
 
+[.lang-typescript]
+NOTE: For TypeScript, put `micronaut-json-schema-processor` on the classpath of the TypeScript compile tool instead, see https://docs.micronaut.io/latest/guide/#tsBuilding[Building an Application].
+
 and the Micronaut JSON Schema Annotations dependency to compile classpath:
 dependency:micronaut-json-schema-annotations[groupId="io.micronaut.jsonschema"]
 

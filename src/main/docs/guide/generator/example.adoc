@@ -7,7 +7,11 @@ include::test-suite-generator-java/src/test/resources/animal.schema.json[]
 
 The following example shows how the `JsonMapper` can map the JSON data to the best fitting/correct class in the inheritance relation even though only the interface is given to the function.
 
+[.lang-java.lang-kotlin.lang-groovy.lang-python]
 NOTE: The beans of the examples below are generated as Java classes and used from Java, Kotlin, Groovy and Python alike.
+
+[.lang-typescript]
+NOTE: The beans of the examples below are generated as Java classes, which TypeScript imports from the `java:` module of their package.
 
 snippet::io.micronaut.jsonschema.generator.animals.AnimalTest[project-base="test-suite-generator", tags=mapp, indent=0]
 
