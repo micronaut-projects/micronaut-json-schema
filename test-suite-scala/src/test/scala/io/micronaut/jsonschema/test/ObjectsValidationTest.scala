@@ -1,6 +1,7 @@
 package io.micronaut.jsonschema.test
 
 import io.micronaut.jsonschema.validation.JsonSchemaValidator
+import io.micronaut.serde.ObjectMapper
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -10,7 +11,7 @@ import scala.jdk.CollectionConverters.*
 import scala.reflect.ClassTag
 
 @MicronautTest(startApplication = false)
-class ObjectsValidationTest(validator: JsonSchemaValidator):
+class ObjectsValidationTest(validator: JsonSchemaValidator, mapper: ObjectMapper):
 
   @Test
   def caseClass(): Unit =
@@ -51,6 +52,26 @@ class ObjectsValidationTest(validator: JsonSchemaValidator):
       Salamander(number = 100.6) -> "/number: must have a maximum value of 100.5"
     )
     for (salamander, message) <- cases do assertMessages[Salamander](salamander, message)
+
+  @Test
+  def objectWithInheritance(): Unit =
+    for bird <- Seq[Bird](Bird.Ostrich("Bob", 10.5f), Bird.Eagle("Blob", 31.2f)) do
+      assertMessages[Bird](bird)
+      assertEquals(bird, mapper.readValue(mapper.writeValueAsString(bird), classOf[Bird]))
+
+  @Test
+  def invalidObjectWithInheritance(): Unit =
+    val noMatch = ": must be valid to one and only one schema, but 0 are valid"
+    val notAnOstrich = "/@type: must be the constant value 'ostrich-bird'"
+    val notAnEagle = "/@type: must be the constant value 'eagle-bird'"
+    assertMessages[Bird]("""{"@type":"unknown-bird"}""", noMatch, notAnOstrich, notAnEagle)
+    assertMessages[Bird](
+      Bird.Ostrich("Glob", -12f),
+      noMatch,
+      "/runSpeed: must have an exclusive minimum value of 0",
+      notAnEagle
+    )
+    assertMessages[Bird](Bird.Eagle("Blob", 0.5f), noMatch, notAnOstrich, "/flySpeed: must have a minimum value of 1")
 
   @Test
   def objectWithReferences(): Unit =
