@@ -20,6 +20,13 @@ class SchemaGenerationTest(resourceLoader: ResourceLoader, jsonMapper: JsonMappe
   def llamaSchema(): Unit =
     assertEquals(readJson("expected-llama.schema.json"), readJson("META-INF/schemas/llama.schema.json"))
 
+  @Test
+  def blackbirdSchema(): Unit =
+    assertEquals(
+      readJson("expected-rwblackbird.schema.json"),
+      readJson("META-INF/schemas/red-winged-blackbird.schema.json")
+    )
+
   private def readJson(resource: String): java.util.Map[?, ?] =
     val stream = resourceLoader.getResourceAsStream(resource).orElseThrow()
     try jsonMapper.readValue(stream, classOf[java.util.Map[?, ?]])

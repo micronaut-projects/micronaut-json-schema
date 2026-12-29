@@ -1,5 +1,6 @@
 package io.micronaut.jsonschema.test
 
+import com.fasterxml.jackson.annotation.JsonPropertyDescription
 import io.micronaut.jsonschema.JsonSchema
 import io.micronaut.serde.annotation.Serdeable
 import org.jspecify.annotations.Nullable
@@ -13,7 +14,9 @@ import org.jspecify.annotations.Nullable
 )
 @Serdeable
 case class RWBlackbird(
+    @JsonPropertyDescription("The name")
     name: String,
+    @JsonPropertyDescription("The wing span of the bird")
     @Nullable wingSpan: java.lang.Double = null
 )
 // end::clazz[]
