@@ -465,13 +465,24 @@ public final class TypeAggregator {
      * @return The nullable type
      */
     public static TypeDef makeNullable(TypeDef type) {
-        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef annotated) {
-            return annotated.typeDef().makeNullable().annotated(annotated.annotations());
+        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef(ClassTypeDef annotated, List<AnnotationDef> annotations)) {
+            return annotated.makeNullable().annotated(annotations);
         }
-        if (type instanceof TypeDef.AnnotatedTypeDef annotated) {
-            return annotated.typeDef().makeNullable().annotated(annotated.annotations());
+        if (type instanceof TypeDef.AnnotatedTypeDef(TypeDef annotated, List<AnnotationDef> annotations)) {
+            return annotated.makeNullable().annotated(annotations);
         }
         return type.makeNullable();
+    }
+
+    /**
+     * Make a type nullable when Kotlin sources are generated.
+     *
+     * @param type The type
+     * @param nullable Whether the value is nullable
+     * @return The type to generate
+     */
+    public static TypeDef withNullability(TypeDef type, boolean nullable) {
+        return nullable && SourceGenerator.isKotlin() ? makeNullable(type) : type;
     }
 
     /**
@@ -485,11 +496,11 @@ public final class TypeAggregator {
         if (annotations.isEmpty()) {
             return type;
         }
-        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef annotated) {
-            return annotated.typeDef().annotated(CollectionUtils.concat(annotated.annotations(), annotations));
+        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef(ClassTypeDef annotated, List<AnnotationDef> existing)) {
+            return annotated.annotated(CollectionUtils.concat(existing, annotations));
         }
-        if (type instanceof TypeDef.AnnotatedTypeDef annotated) {
-            return annotated.typeDef().annotated(CollectionUtils.concat(annotated.annotations(), annotations));
+        if (type instanceof TypeDef.AnnotatedTypeDef(TypeDef annotated, List<AnnotationDef> existing)) {
+            return annotated.annotated(CollectionUtils.concat(existing, annotations));
         }
         return type.annotated(annotations);
     }

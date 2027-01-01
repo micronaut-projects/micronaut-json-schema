@@ -39,6 +39,7 @@ import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getCla
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getTypeDefFromJson;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.isNullable;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.makeNullable;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.withNullability;
 import static io.micronaut.jsonschema.model.Schema.DEF_SCHEMA_REF_PREFIX;
 import static io.micronaut.jsonschema.model.Schema.ONE_OF_SCHEMA_REF_PREFIX;
 
@@ -143,9 +144,7 @@ public final class GeneratorContext {
                 addTempDefinition(unifiedKey, referredKey);
             } else {
                 var entry = getDefinition(referredKey);
-                if (nullableDefinitions.contains(referredKey)) {
-                    nullableDefinitions.add(unifiedKey);
-                }
+                copyNullability(referredKey, unifiedKey);
                 addDefinition(unifiedKey, entry.getKey(), entry.getValue());
             }
         } else {
@@ -164,10 +163,13 @@ public final class GeneratorContext {
                 // kept apart from the type, because the type also names the class itself
                 nullableDefinitions.add(unifiedKey);
             }
-            if (!annotations.isEmpty()) {
-                typeDef = typeDef.annotated(annotations);
-            }
-            addDefinition(unifiedKey, typeDef, isClass);
+            addDefinition(unifiedKey, annotate(typeDef, annotations), isClass);
+        }
+    }
+
+    private void copyNullability(String fromKey, String toKey) {
+        if (nullableDefinitions.contains(fromKey)) {
+            nullableDefinitions.add(toKey);
         }
     }
 
@@ -190,12 +192,7 @@ public final class GeneratorContext {
             }
         }
         var annotations = AnnotationsAggregator.getAnnotations(items, innerType, false);
-        if (isKotlin() && isNullable(items, true)) {
-            innerType = makeNullable(innerType);
-        }
-        if (!annotations.isEmpty()) {
-            innerType = annotate(innerType, annotations);
-        }
+        innerType = annotate(withNullability(innerType, isNullable(items, true)), annotations);
         typeDef = TypeDef.parameterized(
             (definition.isUniqueItems() != null && definition.isUniqueItems()) ? Set.class : List.class,
             innerType);
@@ -215,9 +212,7 @@ public final class GeneratorContext {
         if (tempDefinitions != null) {
             tempDefinitions.forEach(ref -> {
                 DEFINITIONS.put(ref, newDef);
-                if (nullableDefinitions.contains(defKey)) {
-                    nullableDefinitions.add(ref);
-                }
+                copyNullability(defKey, ref);
             });
         }
     }

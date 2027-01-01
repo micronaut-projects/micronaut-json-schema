@@ -309,11 +309,11 @@ public final class SourceGenerator {
         usedNames.add(topLevelName);
         classNames.forEach((definition, className) -> {
             if (className.equals(topLevelName)) {
-                String newName = topLevelName;
-                while (!usedNames.add(newName)) {
-                    newName += "Definition";
+                StringBuilder newName = new StringBuilder(topLevelName);
+                while (!usedNames.add(newName.toString())) {
+                    newName.append("Definition");
                 }
-                context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition, newName);
+                context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition, newName.toString());
             }
         });
     }
@@ -696,19 +696,8 @@ public final class SourceGenerator {
         }
         // add annotations
         var annotations = AnnotationsAggregator.getAnnotations(schema, propertyType, isRequired);
-        if (isKotlin()) {
-            if (propertyType.equals(TypeDef.THIS)) {
-                // the self type cannot be made nullable
-                propertyType = switch (objectBuilder) {
-                    case RecordDef.RecordDefBuilder builder -> builder.build().asTypeDef();
-                    case ClassDef.ClassDefBuilder builder -> builder.build().asTypeDef();
-                    default -> propertyType;
-                };
-            }
-            // a constant in a class is a field with an initial value, so it is never absent
-            if (nullable && !(schema.hasConstValue() && objectBuilder instanceof ClassDef.ClassDefBuilder)) {
-                propertyType = TypeAggregator.makeNullable(propertyType);
-            }
+        if (nullable && isKotlin()) {
+            propertyType = makePropertyNullable(objectBuilder, schema, propertyType);
         }
         propertyType = TypeAggregator.annotate(propertyType, annotations);
         propertyDef.ofType(propertyType);
@@ -754,6 +743,23 @@ public final class SourceGenerator {
         objectBuilder.addProperty(property);
     }
 
+    private static TypeDef makePropertyNullable(ObjectDefBuilder objectBuilder, Schema schema, TypeDef propertyType) {
+        if (schema.hasConstValue() && objectBuilder instanceof ClassDef.ClassDefBuilder) {
+            // a constant in a class is a field with an initial value, so it is never absent
+            return propertyType;
+        }
+        TypeDef type = propertyType;
+        if (type.equals(TypeDef.THIS)) {
+            // the self type cannot be made nullable
+            type = switch (objectBuilder) {
+                case RecordDef.RecordDefBuilder builder -> builder.build().asTypeDef();
+                case ClassDef.ClassDefBuilder builder -> builder.build().asTypeDef();
+                default -> type;
+            };
+        }
+        return TypeAggregator.makeNullable(type);
+    }
+
     private TypeDef getPropertyType(ObjectDefBuilder objectBuilder, Schema schema, String name) {
         if (context.isJsonSchemaRecordsProfile() && SchemaReferenceCompositionSupport.hasUnsupportedAllOf(schema)) {
             // At property level an ambiguous allOf is recoverable: keep generating the owner type
@@ -775,18 +781,20 @@ public final class SourceGenerator {
         } else if (propertyType.equals(TypeDef.OBJECT) && schema.hasProperties()) {
             propertyType = buildInnerType(objectBuilder, name, schema);
         } else if (propertyType.equals(TypeDef.OBJECT) && schema.hasAdditionalProperties()) {
-            Schema additionalProperties = Objects.requireNonNull(schema.getAdditionalProperties());
-            if (additionalProperties.equals(Schema.TRUE)) {
-                return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING, TypeDef.OBJECT);
-            } else {
-                boolean nullable = TypeAggregator.isNullable(additionalProperties, true);
-                // Map value types cannot be primitive Java types.
-                TypeDef valueType = boxPrimitive(getPropertyType(objectBuilder, additionalProperties, getItemName(name)));
-                return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING,
-                    isKotlin() && nullable ? TypeAggregator.makeNullable(valueType) : valueType);
-            }
+            propertyType = getMapTypeDef(objectBuilder, name, Objects.requireNonNull(schema.getAdditionalProperties()));
         }
         return propertyType;
+    }
+
+    private TypeDef getMapTypeDef(ObjectDefBuilder objectBuilder, String name, Schema additionalProperties) {
+        TypeDef valueType = TypeDef.OBJECT;
+        if (!additionalProperties.equals(Schema.TRUE)) {
+            boolean nullable = TypeAggregator.isNullable(additionalProperties, true);
+            // Map value types cannot be primitive Java types.
+            valueType = TypeAggregator.withNullability(
+                boxPrimitive(getPropertyType(objectBuilder, additionalProperties, getItemName(name))), nullable);
+        }
+        return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING, valueType);
     }
 
     private boolean hasUnsupportedPropertyShape(Schema schema) {
@@ -878,20 +886,17 @@ public final class SourceGenerator {
             propertyType = primitive.wrapperType();
         }
         var annotations = AnnotationsAggregator.getAnnotations(items, propertyType, false);
-        if (isKotlin() && nullable) {
-            propertyType = TypeAggregator.makeNullable(propertyType);
-        }
         return TypeDef.parameterized(
             listType,
-            TypeAggregator.annotate(propertyType, annotations));
+            TypeAggregator.annotate(TypeAggregator.withNullability(propertyType, nullable), annotations));
     }
 
     private String getItemName(String propertyName) {
-        String itemName = propertyName + "Item";
-        while (!propertyTypeNames.add(getClassName(itemName))) {
-            itemName += "Item";
+        StringBuilder itemName = new StringBuilder(propertyName).append("Item");
+        while (!propertyTypeNames.add(getClassName(itemName.toString()))) {
+            itemName.append("Item");
         }
-        return itemName;
+        return itemName.toString();
     }
 
     private TypeDef buildInnerType(ObjectDefBuilder objectBuilder, String propertyName, Schema schema) {

@@ -130,23 +130,11 @@ public final class SchemaReferenceCompositionSupport {
             return;
         }
         List<Schema> definitions = new ArrayList<>();
-        for (Schema branch : schema.getAllOf()) {
-            if (branch.has$ref()) {
-                Schema definition = resolveObjectDefinition(branch, documentRoot);
-                if (definition == null) {
-                    return;
-                }
-                if (definition != schema && !containsInstance(definitions, definition)) {
-                    definitions.add(definition);
-                }
-            }
-        }
         // Collect everything that is included before adding it, because definitions can include each other.
         List<Schema> included = new ArrayList<>();
-        for (Schema definition : definitions) {
-            if (!collectIncluded(definition, documentRoot, included)) {
-                return;
-            }
+        if (!collectDefinitions(schema, documentRoot, definitions)
+            || !definitions.stream().allMatch(definition -> collectIncluded(definition, documentRoot, included))) {
+            return;
         }
         if (definitions.size() == 1 && !schema.hasProperties() && !requiresMore(schema, included)) {
             return;
@@ -158,11 +146,29 @@ public final class SchemaReferenceCompositionSupport {
         for (Schema branch : schema.getAllOf()) {
             addObjectMembers(schema, branch);
         }
-        for (Schema definition : included) {
-            if (definition != schema) {
-                addObjectMembers(schema, definition);
+        included.stream()
+            .filter(definition -> definition != schema)
+            .forEach(definition -> addObjectMembers(schema, definition));
+    }
+
+    /**
+     * Collect the definitions that the {@code allOf} of a schema refers to.
+     *
+     * @return False when it refers to something else than a local object definition
+     */
+    private static boolean collectDefinitions(Schema schema, Schema documentRoot, List<Schema> definitions) {
+        for (Schema branch : schema.getAllOf()) {
+            if (branch.has$ref()) {
+                Schema definition = resolveObjectDefinition(branch, documentRoot);
+                if (definition == null) {
+                    return false;
+                }
+                if (definition != schema && !containsInstance(definitions, definition)) {
+                    definitions.add(definition);
+                }
             }
         }
+        return true;
     }
 
     private static boolean requiresMore(Schema schema, List<Schema> included) {
