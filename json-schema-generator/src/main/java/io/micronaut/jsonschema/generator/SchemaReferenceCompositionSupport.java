@@ -141,12 +141,16 @@ public final class SchemaReferenceCompositionSupport {
                 }
             }
         }
-        if (definitions.size() == 1 && !schema.hasProperties() && !requiresMore(schema, definitions.get(0), documentRoot)) {
-            return;
-        }
         // Collect everything that is included before adding it, because definitions can include each other.
         List<Schema> included = new ArrayList<>();
-        definitions.forEach(definition -> collectIncluded(definition, documentRoot, included));
+        for (Schema definition : definitions) {
+            if (!collectIncluded(definition, documentRoot, included)) {
+                return;
+            }
+        }
+        if (definitions.size() == 1 && !schema.hasProperties() && !requiresMore(schema, included)) {
+            return;
+        }
         if (!definitions.isEmpty()) {
             // loading the schema merged the reference of a branch into the schema
             schema.set$ref(null);
@@ -161,33 +165,35 @@ public final class SchemaReferenceCompositionSupport {
         }
     }
 
-    private static boolean requiresMore(Schema schema, Schema definition, Schema documentRoot) {
-        if (!schema.hasRequired()) {
-            return false;
-        }
-        List<Schema> included = new ArrayList<>();
-        collectIncluded(definition, documentRoot, included);
-        return !schema.getRequired().stream().allMatch(name ->
+    private static boolean requiresMore(Schema schema, List<Schema> included) {
+        return schema.hasRequired() && !schema.getRequired().stream().allMatch(name ->
             included.stream().anyMatch(other -> other.hasRequired() && other.getRequired().contains(name)));
     }
 
-    private static void collectIncluded(Schema definition, Schema documentRoot, List<Schema> included) {
+    /**
+     * Collect a definition and the definitions that it includes.
+     *
+     * @return False when it includes something else than a local object definition
+     */
+    private static boolean collectIncluded(Schema definition, Schema documentRoot, List<Schema> included) {
         if (containsInstance(included, definition)) {
-            return;
+            return true;
         }
         included.add(definition);
-        Schema referenced = definition.has$ref() ? resolveObjectDefinition(definition, documentRoot) : null;
-        if (referenced != null) {
-            collectIncluded(referenced, documentRoot, included);
-        }
+        List<Schema> references = new ArrayList<>();
+        references.add(definition);
         if (definition.hasAllOf()) {
-            for (Schema branch : definition.getAllOf()) {
-                Schema other = branch.has$ref() ? resolveObjectDefinition(branch, documentRoot) : null;
-                if (other != null) {
-                    collectIncluded(other, documentRoot, included);
+            references.addAll(definition.getAllOf());
+        }
+        for (Schema reference : references) {
+            if (reference.has$ref()) {
+                Schema other = resolveObjectDefinition(reference, documentRoot);
+                if (other == null || !collectIncluded(other, documentRoot, included)) {
+                    return false;
                 }
             }
         }
+        return true;
     }
 
     private static boolean containsInstance(List<Schema> schemas, Schema schema) {

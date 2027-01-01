@@ -1,6 +1,8 @@
 package io.micronaut.jsonschema.generator
 
 import com.sun.net.httpserver.HttpServer
+import io.micronaut.jsonschema.generator.aggregator.TypeAggregator
+import io.micronaut.jsonschema.generator.loaders.StreamLoader
 import io.micronaut.jsonschema.generator.loaders.UrlLoader
 import io.micronaut.jsonschema.generator.utils.SourceGeneratorConfigBuilder
 import spock.lang.Specification
@@ -219,6 +221,41 @@ class GeneratedTypesSpec extends Specification {
         types.ExampleDefinition.contains("( String y )")
     }
 
+    void "a name with a letter of any alphabet has a class name"() {
+        expect: "no file is generated, because not every file system accepts the name"
+        TypeAggregator.hasClassName(name) == (className != null)
+        className == null || TypeAggregator.getClassName(name) == className
+
+        where:
+        name     | className
+        "\u0394" | "\u0394"
+        "_item"  | "Item"
+        "1st"    | "St"
+        "123"    | null
+        "_1"     | null
+    }
+
+    void "allOf stays a reference when an included definition refers to another document"() {
+        given:
+        def url = "https://example.com/external.schema.json"
+        def schema = new StreamLoader(new ByteArrayInputStream("""
+        {
+          "title": "Example",
+          "type": "object",
+          "\$defs": {
+            "Strict": {"allOf": [{"\$ref": "$url#/\$defs/Inner"}, {"required": ["x"]}]},
+            "Derived": {"allOf": [{"\$ref": "#/\$defs/Strict"}, {"properties": {"y": {"type": "string"}}}]}
+          }
+        }""".bytes)).load()
+
+        when:
+        SchemaReferenceCompositionSupport.composeLocalAllOfReferences(schema)
+
+        then:
+        schema.get$defs().Derived.get$ref() == '#/$defs/Strict'
+        schema.get$defs().Strict.get$ref() == "$url#/\$defs/Inner"
+    }
+
     void "the output file name does not name the types of an input folder"() {
         given:
         def input = Files.createDirectory(output.resolve("input"))
@@ -251,14 +288,22 @@ class GeneratedTypesSpec extends Specification {
           "type": "object",
           "properties": {
             "list": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "string"}}}},
-            "listItem": {"type": "object", "properties": {"y": {"type": "string"}}}
+            "$sibling": {"type": "object", "properties": {"y": {"type": "string"}}},
+            "values": {"type": "object", "additionalProperties": {"type": "object", "properties": {"v": {"type": "string"}}}},
+            "valuesItem": {"type": "object", "additionalProperties": {"type": "object", "properties": {"w": {"type": "string"}}}}
           }
-        }''')
+        }'''.replace('$sibling', sibling))
 
         then:
-        types.Example.contains("record Example( List<ListItemItem> list, ListItem listItem )")
+        types.Example.contains("List<ListItemItem> list, ")
+        types.Example.contains("ListItem $sibling, Map<String, ValuesItemItem> values, Map<String, ValuesItemItemItem> valuesItem )")
+        types.Example.contains("record ValuesItemItem( String v )")
+        types.Example.contains("record ValuesItemItemItem( String w )")
         types.Example.contains("record ListItemItem( String x )")
         types.Example.contains("record ListItem( String y )")
+
+        where:
+        sibling << ["listItem", "_listItem"]
     }
 
     void "allOf keeps what an included definition requires"() {

@@ -528,6 +528,16 @@ public final class TypeAggregator {
         }
     }
 
+    /**
+     * @param input A name in a schema
+     * @return Whether {@link #getClassName} can derive a class name from it, which needs a letter
+     */
+    public static boolean hasClassName(String input) {
+        return SourceVersion.isName(input)
+            ? input.codePoints().anyMatch(Character::isLetter)
+            : input.codePoints().anyMatch(c -> c < 128 && Character.isLetter(c));
+    }
+
     public static String getClassName(String input) {
         var identifier = getPropertyName(input);
         while (!Character.isLetter(identifier.charAt(0))) {

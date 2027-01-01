@@ -11,6 +11,8 @@
     "parent": { "$ref": "#" },
     "tags": { "type": "array", "items": { "type": ["string", "null"] } },
     "address": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] },
+    "values": { "type": "object", "additionalProperties": { "type": "object", "properties": { "a": { "type": "string" } } } },
+    "valuesItem": { "type": "object", "additionalProperties": { "type": "object", "properties": { "b": { "type": "string" } } } },
     "listItem": { "type": "object", "properties": { "label": { "type": "string" } } },
     "list": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] } }
   },

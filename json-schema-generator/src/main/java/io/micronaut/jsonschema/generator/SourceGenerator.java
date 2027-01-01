@@ -77,6 +77,7 @@ import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getCla
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getConstantName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getPropertyName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getTypeDefFromJson;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.hasClassName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.isOnlyLetters;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.unicodeToString;
 import static io.micronaut.jsonschema.generator.loaders.FileProcessor.getFileName;
@@ -104,8 +105,8 @@ public final class SourceGenerator {
     private final io.micronaut.sourcegen.generator.SourceGenerator sourceGenerator;
     private final GeneratorContext context;
     private String discriminatorProperty = "";
-    /** The names that nested types of the properties of the current type can have. */
-    private Set<String> propertyTypeNames = Set.of();
+    /** The names that are taken by nested types for the properties of the current type. */
+    private Set<String> propertyTypeNames = new HashSet<>();
 
     /**
      * Constructs a new {@link SourceGenerator} instance based on the provided programming language.
@@ -300,7 +301,7 @@ public final class SourceGenerator {
         Map<String, String> classNames = new LinkedHashMap<>();
         for (String definition : definitions) {
             // a definition of a scalar can have a name that is no class name, such as 123
-            if (!definition.equals("//") && definition.codePoints().anyMatch(c -> c < 128 && Character.isLetter(c))) {
+            if (!definition.equals("//") && hasClassName(definition)) {
                 classNames.put(definition, getClassName(definition));
             }
         }
@@ -610,7 +611,8 @@ public final class SourceGenerator {
             List<String> requiredProperties = (jsonSchema.getRequired() != null) ? jsonSchema.getRequired() : new ArrayList<>();
             Set<String> enclosingPropertyTypeNames = propertyTypeNames;
             propertyTypeNames = new HashSet<>();
-            properties.keySet().forEach(name -> propertyTypeNames.add(capitalize(getPropertyName(name))));
+            properties.keySet().stream().filter(TypeAggregator::hasClassName)
+                .forEach(name -> propertyTypeNames.add(getClassName(getPropertyName(name))));
             jsonSchema.getProperties().entrySet().forEach(entry -> addField(
                     builder,
                     entry.getKey(),
@@ -886,7 +888,7 @@ public final class SourceGenerator {
 
     private String getItemName(String propertyName) {
         String itemName = propertyName + "Item";
-        while (propertyTypeNames.contains(capitalize(itemName))) {
+        while (!propertyTypeNames.add(getClassName(itemName))) {
             itemName += "Item";
         }
         return itemName;
