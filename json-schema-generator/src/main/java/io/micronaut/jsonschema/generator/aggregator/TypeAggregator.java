@@ -540,8 +540,8 @@ public final class TypeAggregator {
 
     public static String getClassName(String input) {
         var identifier = getPropertyName(input);
-        while (!Character.isLetter(identifier.charAt(0))) {
-            identifier = identifier.substring(1);
+        while (!Character.isLetter(identifier.codePointAt(0))) {
+            identifier = identifier.substring(identifier.offsetByCodePoints(0, 1));
         }
         return capitalize(identifier);
     }

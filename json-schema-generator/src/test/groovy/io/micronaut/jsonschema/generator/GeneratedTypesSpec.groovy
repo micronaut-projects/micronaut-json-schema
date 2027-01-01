@@ -205,10 +205,12 @@ class GeneratedTypesSpec extends Specification {
           "properties": {
             "a": {"$ref": "#/$defs/Example"},
             "b": {"$ref": "#/$defs/ExampleDefinition"},
-            "c": {"$ref": "#/$defs/123"}
+            "c": {"$ref": "#/$defs/123"},
+            "d": {"$ref": "#/$defs/\uD801\uDC00"}
           },
           "$defs": {
             "123": {"type": "string"},
+            "\uD801\uDC00": {"type": "string"},
             "Example": {"type": "object", "properties": {"x": {"type": "string"}}},
             "ExampleDefinition": {"type": "object", "properties": {"y": {"type": "string"}}}
           }
@@ -216,7 +218,7 @@ class GeneratedTypesSpec extends Specification {
 
         then:
         types.keySet() == ["Example", "ExampleDefinition", "ExampleDefinitionDefinition"] as Set
-        types.Example.contains("record Example( ExampleDefinitionDefinition a, ExampleDefinition b, String c )")
+        types.Example.contains("record Example( ExampleDefinitionDefinition a, ExampleDefinition b, String c, String d )")
         types.ExampleDefinitionDefinition.contains("( String x )")
         types.ExampleDefinition.contains("( String y )")
     }
@@ -229,6 +231,7 @@ class GeneratedTypesSpec extends Specification {
         where:
         name     | className
         "\u0394" | "\u0394"
+        "\uD801\uDC28" | "\uD801\uDC28"
         "_item"  | "Item"
         "1st"    | "St"
         "123"    | null
@@ -477,7 +480,7 @@ class GeneratedTypesSpec extends Specification {
     private Map<String, String> generate(String schema, String outputFileName = null, String language = "JAVA") {
         SourceGenerator.setInputFileName(null)
         new SourceGenerator(language).generate(new SourceGeneratorConfigBuilder()
-            .withInputStream(new ByteArrayInputStream(schema.bytes))
+            .withInputStream(new ByteArrayInputStream(schema.getBytes("UTF-8")))
             .withOutputFolder(output)
             .withOutputFileName(outputFileName)
             .withOutputPackageName("example")
