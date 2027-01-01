@@ -1,0 +1,312 @@
+package io.micronaut.jsonschema.generator
+
+import com.sun.net.httpserver.HttpServer
+import io.micronaut.jsonschema.generator.loaders.UrlLoader
+import io.micronaut.jsonschema.generator.utils.SourceGeneratorConfigBuilder
+import spock.lang.Specification
+import spock.lang.TempDir
+
+import java.nio.file.Files
+import java.nio.file.Path
+
+/**
+ * Checks all the types that are generated from a schema, rather than only the top level type.
+ */
+class GeneratedTypesSpec extends Specification {
+
+    @TempDir
+    Path output
+
+    def cleanup() {
+        SourceGenerator.setInputFileName(null)
+    }
+
+    void "allOf keeps its own properties next to those of a definition"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "allOf": [
+            {"type": "object", "properties": {"regularProp": {"type": "string"}}},
+            {"$ref": "#/$defs/obj"}
+          ],
+          "$defs": {
+            "obj": {"type": "object", "properties": {"defsProp": {"type": "string"}}, "required": ["defsProp"]}
+          }
+        }''', outputFileName)
+
+        then:
+        types.keySet() == ["Example", "Obj"] as Set
+        types.Example.contains("record Example( String regularProp, @NotNull String defsProp )")
+        types.Obj.contains("record Obj( @NotNull String defsProp )")
+
+        where:
+        outputFileName << [null, "Example"]
+    }
+
+    void "allOf combines definitions in definitions, properties and items"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {
+            "both": {"$ref": "#/$defs/Both"},
+            "inline": {"allOf": [{"$ref": "#/$defs/Both"}, {"properties": {"c": {"type": "string"}}}]},
+            "list": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]}},
+            "described": {"description": "An A", "allOf": [{"$ref": "#/$defs/A"}]}
+          },
+          "$defs": {
+            "A": {"type": "object", "properties": {"id": {"type": "string"}, "a": {"type": "string"}}},
+            "B": {"type": "object", "properties": {"id": {"type": "string", "minLength": 2}, "b": {"type": "string"}}},
+            "Both": {"allOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]}
+          }
+        }''')
+
+        then: "a reference that stands alone keeps the type of the definition"
+        types.Example.contains("Both both, Inline inline, List<List> list, A described")
+        types.Example.contains("record Inline( String c, @Size(min = 2) String id, String a, String b )")
+        types.Example.contains("record List( @Size(min = 2) String id, String a, String b )")
+        types.Both.contains("record Both( @Size(min = 2) String id, String a, String b )")
+
+        and: "the definitions are unchanged"
+        types.A.contains("record A( String id, String a )")
+        types.B.contains("record B( @Size(min = 2) String id, String b )")
+    }
+
+    void "allOf with definitions that refer to each other terminates"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"a": {"$ref": "#/$defs/A"}},
+          "$defs": {
+            "A": {"allOf": [{"$ref": "#/$defs/B"}, {"properties": {"a": {"type": "string"}}}]},
+            "B": {"allOf": [{"$ref": "#/$defs/A"}, {"properties": {"b": {"type": "string"}}}]}
+          }
+        }''')
+
+        then:
+        types.A.contains("String a")
+        types.A.contains("String b")
+        types.B.contains("String b")
+    }
+
+    void "a definition of a string with a format has the type of the format"() {
+        when:
+        def types = generate("""
+        {
+          "title": "Example",
+          "type": "object",
+          "required": ["id"],
+          "properties": {"id": {"\$ref": "#/\$defs/id"}},
+          "\$defs": {"id": {"type": "string", "format": "$format"}}
+        }""", outputFileName)
+
+        then:
+        types.keySet() == ["Example"] as Set
+        types.Example.contains("import ${type.name};")
+        types.Example.contains("record Example( @NotNull ${type.simpleName} id )")
+
+        where:
+        format      | type                    | outputFileName
+        "uuid"      | UUID                    | null
+        "uuid"      | UUID                    | "Example"
+        "date"      | java.time.LocalDate     | null
+        "date-time" | java.time.ZonedDateTime | null
+        "uri"       | URI                     | null
+    }
+
+    void "a definition of a nullable boolean has the type Boolean"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"flag": {"$ref": "#/$defs/flag"}},
+          "$defs": {"flag": {"type": ["boolean", "null"]}}
+        }''')
+
+        then:
+        types.keySet() == ["Example"] as Set
+        types.Example.contains("record Example( Boolean flag )")
+    }
+
+    void "the types of definitions are generated with an output file name"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Ignored",
+          "type": "object",
+          "properties": {"child": {"$ref": "#/$defs/Child"}},
+          "$defs": {"Child": {"type": "object", "properties": {"name": {"type": "string"}}}}
+        }''', "Parent")
+
+        then:
+        types.keySet() == ["Parent", "Child"] as Set
+        types.Parent.contains("record Parent( Child child )")
+        types.Child.contains("record Child( String name )")
+    }
+
+    void "a definition does not replace the top level type of the same name"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"top": {"type": "string"}},
+          "$defs": {"example": {"type": "object", "properties": {"nested": {"type": "string"}}}}
+        }''', outputFileName)
+
+        then:
+        types.keySet() == ["Example"] as Set
+        types.Example.contains("String top")
+
+        where:
+        outputFileName << [null, "Example"]
+    }
+
+    void "a definition can refer to a definition that follows it"() {
+        when:
+        def types = generate("""
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"value": {"\$ref": "#/\$defs/first"}},
+          "\$defs": {
+            "first": $definition,
+            "second": {"type": "object", "properties": {"name": {"type": "string"}}}
+          }
+        }""", outputFileName)
+
+        then:
+        types.keySet() == ["Example", "Second"] as Set
+        types.Example.contains("record Example( $type value )")
+
+        where:
+        definition                                                     | type           | outputFileName
+        '{"type": "array", "items": {"$ref": "#/$defs/second"}}'       | "List<Second>" | null
+        '{"type": "array", "items": {"$ref": "#/$defs/second"}}'       | "List<Second>" | "Example"
+        '{"anyOf": [{"$ref": "#/$defs/second"}, {"type": "null"}]}'    | "Second"       | null
+    }
+
+    void "an unused definition of an external reference does not fail the generation"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"name": {"type": "string"}},
+          "$defs": {"external": {"$ref": "https://example.com/external.schema.json"}}
+        }''', outputFileName)
+
+        then:
+        types.keySet() == ["Example"] as Set
+
+        where:
+        outputFileName << [null, "Example"]
+    }
+
+    void "a referenced schema does not take the output file name"() {
+        given:
+        def server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/other.schema.json") { exchange ->
+            def body = '{"title": "Other", "type": "object", "properties": {"$schema": {"type": "string"}, "name": {"type": "string"}}, "$defs": {"Inner": {"type": "object", "properties": {"x": {"type": "string"}}}}}'.bytes
+            exchange.sendResponseHeaders(200, body.length)
+            exchange.responseBody.withCloseable { it.write(body) }
+        }
+        server.start()
+        def url = "http://127.0.0.1:${server.address.port}/other.schema.json"
+        def patterns = UrlLoader.allowedUrlPatterns
+        UrlLoader.addAllowedUrlPattern('^http://127\\.0\\.0\\.1:.*')
+
+        when:
+        def types = generate("""
+        {
+          "title": "Ignored",
+          "type": "object",
+          "properties": {"inner": {"\$ref": "$url#/\$defs/Inner"}}
+        }""", "Example")
+
+        then:
+        types.keySet() == ["Example", "Other", "Inner"] as Set
+        types.Example.contains("record Example( Inner inner )")
+
+        cleanup:
+        UrlLoader.setAllowedUrlPatterns(patterns)
+        server.stop(0)
+    }
+
+    void "Kotlin properties that can be absent or null have nullable types"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "required": ["text", "number", "nullableText", "nullableNumber", "nullableRef", "nullableDef", "list", "map", "self"],
+          "properties": {
+            "text": {"type": "string"},
+            "number": {"type": "integer"},
+            "nullableText": {"type": ["string", "null"]},
+            "nullableNumber": {"type": ["integer", "null"]},
+            "nullableRef": {"anyOf": [{"$ref": "#/$defs/Child"}, {"type": "null"}]},
+            "nullableDef": {"$ref": "#/$defs/Alias"},
+            "list": {"type": "array", "items": {"type": ["string", "null"]}},
+            "map": {"type": "object", "additionalProperties": {"type": ["integer", "null"]}},
+            "self": {"$ref": "#"},
+            "optionalText": {"type": "string", "minLength": 1},
+            "optionalNumber": {"type": "integer"},
+            "optionalNotNull": {"type": "string", "nullable": false},
+            "optionalChild": {"$ref": "#/$defs/Child"},
+            "optionalShort": {"$ref": "#/$defs/Short"},
+            "optionalList": {"type": "array", "items": {"type": "string"}},
+            "optionalSelf": {"$ref": "#"}
+          },
+          "$defs": {
+            "Alias": {"type": ["string", "null"]},
+            "Short": {"type": "string", "maxLength": 3},
+            "Child": {"type": "object", "properties": {"name": {"type": "string"}}}
+          }
+        }''', null, "KOTLIN")
+
+        then:
+        types.Child.contains("val name: String?")
+        verifyAll(types.Example) {
+            it.contains("val text: String,")
+            it.contains("val number: Int,")
+            it.contains("val nullableText: String?,")
+            it.contains("val nullableNumber: Int?,")
+            it.contains("val nullableRef: Child?,")
+            it.contains("val nullableDef: String?,")
+            it.contains("val list: List<String?>,")
+            it.contains("val map: Map<String, Int?>,")
+            it.contains("val self: Example,")
+            it.contains("val optionalText: @Size(min = 1) String?,")
+            it.contains("val optionalNumber: Int?,")
+            it.contains("val optionalNotNull: String,")
+            it.contains("val optionalChild: Child?,")
+            it.contains("val optionalShort: @Size(max = 3) String?,")
+            it.contains("val optionalList: List<String>?,")
+            it.contains("val optionalSelf: Example?,")
+            !it.contains("NotNull ")
+            !it.contains("Nullable ")
+        }
+    }
+
+    private Map<String, String> generate(String schema, String outputFileName = null, String language = "JAVA") {
+        SourceGenerator.setInputFileName(null)
+        new SourceGenerator(language).generate(new SourceGeneratorConfigBuilder()
+            .withInputStream(new ByteArrayInputStream(schema.bytes))
+            .withOutputFolder(output)
+            .withOutputFileName(outputFileName)
+            .withOutputPackageName("example")
+            .build())
+        Files.list(output.resolve("example")).withCloseable { files ->
+            files.toList().collectEntries {
+                String name = it.fileName.toString()
+                [name.take(name.indexOf('.')), Files.readString(it).replaceAll(/\s+/, " ")]
+            }
+        }
+    }
+}

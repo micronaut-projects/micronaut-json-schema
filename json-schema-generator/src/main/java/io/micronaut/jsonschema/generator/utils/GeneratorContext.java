@@ -32,8 +32,12 @@ import java.util.Objects;
 import java.util.Set;
 
 import static io.micronaut.jsonschema.generator.SourceGenerator.getInputFileName;
+import static io.micronaut.jsonschema.generator.SourceGenerator.isKotlin;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.annotate;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getClassName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getTypeDefFromJson;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.isNullable;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.makeNullable;
 import static io.micronaut.jsonschema.model.Schema.DEF_SCHEMA_REF_PREFIX;
 import static io.micronaut.jsonschema.model.Schema.ONE_OF_SCHEMA_REF_PREFIX;
 
@@ -110,10 +114,8 @@ public final class GeneratorContext {
         } else {
             var typeDef = getTypeDefFromJson(definition, this);
             assert typeDef != null;
-            boolean isClass = !typeDef.isPrimitive() && !typeDef.equals(TypeDef.STRING)
-                && !typeDef.equals(ClassTypeDef.of(Float.class))
-                && !typeDef.equals(ClassTypeDef.of(Integer.class))
-                && !typeDef.equals(TypeDef.of(List.class));
+            // other types, such as UUID for a string with that format, exist already
+            boolean isClass = typeDef.equals(TypeDef.OBJECT);
             if (isClass) {
                 // classes get generated later
                 typeDef = ClassTypeDef.of(getClassName(unifiedKey.substring(unifiedKey.lastIndexOf('/') + 1)));
@@ -121,6 +123,9 @@ public final class GeneratorContext {
                 typeDef = getListTypeDef(definition, typeDef);
             }
             var annotations = AnnotationsAggregator.getAnnotations(definition, typeDef, false);
+            if (!isClass && isKotlin() && isNullable(definition, true)) {
+                typeDef = makeNullable(typeDef);
+            }
             if (!annotations.isEmpty()) {
                 typeDef = typeDef.annotated(annotations);
             }
@@ -147,8 +152,11 @@ public final class GeneratorContext {
             }
         }
         var annotations = AnnotationsAggregator.getAnnotations(items, innerType, false);
+        if (isKotlin() && isNullable(items, true)) {
+            innerType = makeNullable(innerType);
+        }
         if (!annotations.isEmpty()) {
-            innerType = innerType.annotated(annotations);
+            innerType = annotate(innerType, annotations);
         }
         typeDef = TypeDef.parameterized(
             (definition.isUniqueItems() != null && definition.isUniqueItems()) ? Set.class : List.class,

@@ -17,10 +17,13 @@ package io.micronaut.jsonschema.generator;
 
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.jsonschema.model.Schema;
+import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -64,6 +67,173 @@ public final class SchemaReferenceCompositionSupport {
         prepareDefinitions(schema, schema, path);
         flattenLocalAllOfReferences(schema, schema, path);
         flattenRootReference(schema, schema, path);
+    }
+
+    /**
+     * Add the members of the local definitions that an {@code allOf} refers to to the schema with the
+     * {@code allOf}, when a reference alone cannot represent it: the schema has properties of its own
+     * or refers to more than one definition.
+     *
+     * <p>Unlike {@link #prepareLocalCompositionReferences(Schema)}, this keeps every other reference, so that an
+     * {@code allOf} that only wraps a reference, for example to add a description, still has the type of the
+     * definition. The definitions are not changed. A schema whose {@code allOf} refers to something else than a
+     * local object definition is left as it is.</p>
+     *
+     * @param schema The root schema, which is changed
+     * @since 2.5.1
+     */
+    public static void composeLocalAllOfReferences(Schema schema) {
+        Set<Schema> composed = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Schema> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (schema.has$defs()) {
+            for (Schema definition : schema.get$defs().values()) {
+                composeAllOf(definition, schema, composed);
+                if (definition.getItems() == null && definition.getContains() == null) {
+                    // no types are generated for the items of a definition
+                    composeMembers(definition, schema, composed, visited);
+                }
+            }
+        }
+        composeAllOf(schema, schema, composed);
+        composeMembers(schema, schema, composed, visited);
+    }
+
+    private static void composeMembers(Schema schema, Schema documentRoot, Set<Schema> composed, Set<Schema> visited) {
+        if (!visited.add(schema)) {
+            return;
+        }
+        List<Schema> members = new ArrayList<>();
+        if (schema.hasProperties()) {
+            members.addAll(schema.getProperties().values());
+        } else if (schema.getAdditionalProperties() != null) {
+            // additional values next to properties have no generated type
+            members.add(schema.getAdditionalProperties());
+        }
+        if (schema.getItems() != null) {
+            members.add(schema.getItems());
+        }
+        if (schema.getContains() != null) {
+            members.add(schema.getContains());
+        }
+        if (schema.hasOneOf()) {
+            members.addAll(schema.getOneOf());
+        }
+        for (Schema member : members) {
+            composeAllOf(member, documentRoot, composed);
+            composeMembers(member, documentRoot, composed, visited);
+        }
+    }
+
+    private static void composeAllOf(Schema schema, Schema documentRoot, Set<Schema> composed) {
+        if (!composed.add(schema) || !schema.hasAllOf()) {
+            return;
+        }
+        Set<Schema> definitions = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Schema> orderedDefinitions = new ArrayList<>();
+        for (Schema branch : schema.getAllOf()) {
+            if (!branch.has$ref()) {
+                continue;
+            }
+            Schema definition = resolveObjectDefinition(branch, documentRoot);
+            if (definition == null) {
+                return;
+            }
+            if (definition != schema && definitions.add(definition)) {
+                orderedDefinitions.add(definition);
+            }
+        }
+        if (orderedDefinitions.isEmpty() || orderedDefinitions.size() == 1 && !schema.hasProperties()) {
+            return;
+        }
+        // loading the schema merged the reference of a branch into the schema
+        schema.set$ref(null);
+        for (Schema definition : orderedDefinitions) {
+            composeAllOf(definition, documentRoot, composed);
+            addObjectMembers(schema, definition);
+        }
+    }
+
+    /**
+     * Follow references, including those wrapped in an {@code allOf}, to a definition with members.
+     */
+    private static Schema resolveObjectDefinition(Schema schema, Schema documentRoot) {
+        Set<Schema> path = Collections.newSetFromMap(new IdentityHashMap<>());
+        Schema resolved = schema;
+        while (resolved != null && resolved.has$ref() && (resolved == schema || !resolved.hasProperties())) {
+            if (!path.add(resolved)) {
+                return null;
+            }
+            long references = resolved.hasAllOf() ? resolved.getAllOf().stream().filter(Schema::has$ref).count() : 0;
+            if (references > 1) {
+                // a composition of its own
+                break;
+            }
+            resolved = resolveLocalDefinition(documentRoot, resolved.get$ref());
+        }
+        return resolved == null || resolved.isEnum() || hasUnsupportedBranchType(resolved) ? null : resolved;
+    }
+
+    private static void addObjectMembers(Schema schema, Schema definition) {
+        if (definition.hasType() && !schema.hasType()) {
+            schema.setType(new ArrayList<>(definition.getType()));
+        }
+        if (definition.hasProperties()) {
+            Map<String, Schema> properties = new LinkedHashMap<>();
+            if (schema.hasProperties()) {
+                properties.putAll(schema.getProperties());
+            }
+            definition.getProperties().forEach((name, property) ->
+                properties.merge(name, property, SchemaReferenceCompositionSupport::refineProperty));
+            schema.setProperties(properties);
+        }
+        if (definition.hasRequired()) {
+            Set<String> required = new LinkedHashSet<>();
+            if (schema.hasRequired()) {
+                required.addAll(schema.getRequired());
+            }
+            required.addAll(definition.getRequired());
+            schema.setRequired(new ArrayList<>(required));
+        }
+        if (schema.getAdditionalProperties() == null) {
+            schema.setAdditionalProperties(definition.getAdditionalProperties());
+        }
+    }
+
+    /**
+     * Combine the keywords of two schemas of a property in a new schema.
+     * Where both have a keyword, the one of the refining schema applies.
+     */
+    private static Schema refineProperty(Schema refining, Schema base) {
+        if (refining == base) {
+            return base;
+        }
+        Schema property = new Schema().merge(base);
+        // Schema.merge would combine these, and change the nested schemas of the base
+        if (refining.hasType()) {
+            property.setType(null);
+        }
+        if (refining.isEnum()) {
+            property.setEnumValues(null);
+        }
+        if (refining.getItems() != null) {
+            property.setItems(null);
+        }
+        if (refining.getContains() != null) {
+            property.setContains(null);
+        }
+        if (refining.getAdditionalProperties() != null) {
+            property.setAdditionalProperties(null);
+        }
+        if (refining.hasOneOf()) {
+            property.setOneOf(null);
+        }
+        if (refining.hasAnyOf()) {
+            property.setAnyOf(null);
+        }
+        if (refining.getNot() != null) {
+            property.setNot(null);
+        }
+        return property.merge(refining);
     }
 
     /**
@@ -289,7 +459,7 @@ public final class SchemaReferenceCompositionSupport {
         return documentRoot.get$defs().get(definitionName);
     }
 
-    private static String localDefinitionName(String ref) {
+    static @Nullable String localDefinitionName(String ref) {
         if (ref == null) {
             return null;
         }

@@ -26,7 +26,7 @@ The `SourceGeneratorConfigBuilder` methods are similar to that of `BeanGenerator
 | `withOutputPackageName(String outputPackageName)`
 | The package name of the generated source files.
 | `withOutputFileName(String outputFileName)`
-| The file name of the generated source file. This field is taken into account when there is only one bean generated. If not specified, schema's title or schema file's name is considered for the generated file.
+| The file name of the generated source file. This is the name of the top level type of a single input schema. The types of its definitions are named after the definitions. If not specified, schema's title or schema file's name is considered for the generated file.
 | `withGeneratedAnnotation(boolean generatedAnnotation)`
 | Whether to annotate the generated types with `@GeneratedFromJsonSchema`. Defaults to `false`. See the note below.
 |===

@@ -18,6 +18,7 @@ dependencies {
     annotationProcessor(mnSerde.micronaut.serde.processor)
 
     kspTest(mn.micronaut.inject.kotlin)
+    kspTest(mnSerde.micronaut.serde.processor)
 
     testImplementation(mn.micronaut.inject.kotlin.test)
     testImplementation(mn.micronaut.inject)
@@ -47,6 +48,23 @@ def refGenerator = tasks.register("generateRef", BeanGeneratorTask) {
     acceptedUrlPatterns.convention(["^http://127\\.0\\.0\\.1:38080/[^?]+\\.json(#.*)?\$"])
     usesService(mockSchemaServer)
     doFirst { mockSchemaServer.get() } // force eager start before the subprocess runs
+}
+
+// Generates Kotlin sources, to check that their types compile and accept the absent and null values of the schema.
+def kotlinGenerator = tasks.register("generateProfile", BeanGeneratorTask) {
+    language = "kotlin"
+    classpath.from(configurations.beanGenerator)
+    jsonFile.convention(layout.projectDirectory.file("src/test/resources/profile.schema.json"))
+    outputDirectory.convention(layout.buildDirectory.dir("generated/jsonSchemaKotlin"))
+    packageName.convention("io.micronaut.jsonschema.generator.profile")
+}
+
+kotlin {
+    sourceSets {
+        test {
+            kotlin.srcDir(kotlinGenerator.map(BeanGeneratorTask::getGeneratedSourcesDirectory))
+        }
+    }
 }
 
 sourceSets {

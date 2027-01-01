@@ -1,5 +1,16 @@
 This section documents breaking changes between Micronaut JSON Schema versions.
 
+=== 2.5.1
+
+==== Types generated from JSON schemas
+
+Fixes of the source generator change some generated types:
+
+* In Kotlin, a property that is not required, or that accepts `null`, now has a nullable type such as `String?`. Code that reads such a property has to handle `null`. Kotlin types no longer have the annotations `@NotNull` and `@Nullable`.
+* An `allOf` that refers to a definition in `$defs` and also has properties of its own, or refers to several definitions, now results in a type with all the properties. Before, the property had the type of one of the definitions and the other properties were lost. An `allOf` that only wraps one reference still has the type of the definition.
+* A definition of a string with a format such as `uuid` or `date`, or of a nullable boolean, is now generated as the Java type, such as `UUID`. Before, the generated type referred to a class that did not exist.
+* With `outputFileName`, the types of the definitions in `$defs` are now generated next to the named type. Before, the generator failed when the schema referred to a definition.
+
 === 2.3.2
 
 ==== JSON Schema validator modules
