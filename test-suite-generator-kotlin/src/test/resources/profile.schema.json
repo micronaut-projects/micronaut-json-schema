@@ -11,6 +11,7 @@
     "parent": { "$ref": "#" },
     "tags": { "type": "array", "items": { "type": ["string", "null"] } },
     "address": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] },
+    "listItem": { "type": "object", "properties": { "label": { "type": "string" } } },
     "list": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] } }
   },
   "$defs": {

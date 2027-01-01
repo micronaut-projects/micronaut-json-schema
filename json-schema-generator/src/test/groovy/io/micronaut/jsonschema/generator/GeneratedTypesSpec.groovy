@@ -194,6 +194,94 @@ class GeneratedTypesSpec extends Specification {
         outputFileName << [null, "Example"]
     }
 
+    void "definitions keep their own types when a name is taken"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {
+            "a": {"$ref": "#/$defs/Example"},
+            "b": {"$ref": "#/$defs/ExampleDefinition"},
+            "c": {"$ref": "#/$defs/123"}
+          },
+          "$defs": {
+            "123": {"type": "string"},
+            "Example": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "ExampleDefinition": {"type": "object", "properties": {"y": {"type": "string"}}}
+          }
+        }''')
+
+        then:
+        types.keySet() == ["Example", "ExampleDefinition", "ExampleDefinitionDefinition"] as Set
+        types.Example.contains("record Example( ExampleDefinitionDefinition a, ExampleDefinition b, String c )")
+        types.ExampleDefinitionDefinition.contains("( String x )")
+        types.ExampleDefinition.contains("( String y )")
+    }
+
+    void "the output file name does not name the types of an input folder"() {
+        given:
+        def input = Files.createDirectory(output.resolve("input"))
+        Files.writeString(input.resolve("a.schema.json"), '''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {"top": {"type": "string"}, "child": {"$ref": "#/$defs/example"}},
+          "$defs": {"example": {"type": "object", "properties": {"nested": {"type": "string"}}}}
+        }''')
+
+        when:
+        new SourceGenerator("JAVA").generate(new SourceGeneratorConfigBuilder()
+            .withInputFolder(input)
+            .withOutputFolder(output)
+            .withOutputFileName("Other")
+            .withOutputPackageName("example")
+            .build())
+
+        then:
+        Files.readString(output.resolve("example/Example.java")).contains("String top")
+        Files.readString(output.resolve("example/ExampleDefinition.java")).contains("String nested")
+    }
+
+    void "the items of a list do not take the name of the type of another property"() {
+        when:
+        def types = generate('''
+        {
+          "title": "Example",
+          "type": "object",
+          "properties": {
+            "list": {"type": "array", "items": {"type": "object", "properties": {"x": {"type": "string"}}}},
+            "listItem": {"type": "object", "properties": {"y": {"type": "string"}}}
+          }
+        }''')
+
+        then:
+        types.Example.contains("record Example( List<ListItemItem> list, ListItem listItem )")
+        types.Example.contains("record ListItemItem( String x )")
+        types.Example.contains("record ListItem( String y )")
+    }
+
+    void "allOf keeps what an included definition requires"() {
+        when:
+        def types = generate("""
+        {
+          "title": "Example",
+          "type": "object",
+          "\$defs": {${definitions.join(", ")}}
+        }""")
+
+        then:
+        types.Strict.contains("record Strict( @NotNull String id )")
+        types.Derived.contains("record Derived( String name, @NotNull String id )")
+
+        where:
+        definitions << [
+            '"Base": {"type": "object", "properties": {"id": {"type": "string"}}}',
+            '"Strict": {"allOf": [{"$ref": "#/$defs/Base"}, {"required": ["id"]}]}',
+            '"Derived": {"allOf": [{"$ref": "#/$defs/Strict"}, {"properties": {"name": {"type": "string"}}}]}'
+        ].permutations()
+    }
+
     void "an output file name is enough for an input file without extension"() {
         given:
         def input = Files.writeString(output.resolve("schema"), '{"type": "object", "properties": {"name": {"type": "string"}}}')

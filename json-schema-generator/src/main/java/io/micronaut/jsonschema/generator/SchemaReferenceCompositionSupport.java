@@ -176,6 +176,10 @@ public final class SchemaReferenceCompositionSupport {
             return;
         }
         included.add(definition);
+        Schema referenced = definition.has$ref() ? resolveObjectDefinition(definition, documentRoot) : null;
+        if (referenced != null) {
+            collectIncluded(referenced, documentRoot, included);
+        }
         if (definition.hasAllOf()) {
             for (Schema branch : definition.getAllOf()) {
                 Schema other = branch.has$ref() ? resolveObjectDefinition(branch, documentRoot) : null;
@@ -191,12 +195,12 @@ public final class SchemaReferenceCompositionSupport {
     }
 
     /**
-     * Follow references, including those wrapped in an {@code allOf}, to a definition with members.
+     * Follow references, including those wrapped in an {@code allOf}, to a definition with properties or requirements.
      */
     private static Schema resolveObjectDefinition(Schema schema, Schema documentRoot) {
         Set<Schema> path = Collections.newSetFromMap(new IdentityHashMap<>());
         Schema resolved = schema;
-        while (resolved != null && resolved.has$ref() && (resolved == schema || !resolved.hasProperties())) {
+        while (resolved != null && resolved.has$ref() && (resolved == schema || !resolved.hasProperties() && !resolved.hasRequired())) {
             if (!path.add(resolved)) {
                 return null;
             }

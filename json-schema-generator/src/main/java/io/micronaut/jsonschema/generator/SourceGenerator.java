@@ -104,6 +104,8 @@ public final class SourceGenerator {
     private final io.micronaut.sourcegen.generator.SourceGenerator sourceGenerator;
     private final GeneratorContext context;
     private String discriminatorProperty = "";
+    /** The names that nested types of the properties of the current type can have. */
+    private Set<String> propertyTypeNames = Set.of();
 
     /**
      * Constructs a new {@link SourceGenerator} instance based on the provided programming language.
@@ -246,8 +248,10 @@ public final class SourceGenerator {
 
     private void saveDefinitions(Schema jsonSchema) {
         String currentInputFileName = Objects.requireNonNull(inputFileName);
-        String outputFileName = context.getConfiguration().outputFileName();
-        String finalSchemaName = outputFileName != null && !outputFileName.isBlank()
+        SourceGeneratorConfig config = context.getConfiguration();
+        String outputFileName = config.outputFileName();
+        // the output file name does not apply to a folder of schemas
+        String finalSchemaName = config.inputFolder() == null && outputFileName != null && !outputFileName.isBlank()
             ? withoutExtension(outputFileName) : getTopLevelName(jsonSchema, currentInputFileName);
 
         // save all definition and oneOf types
@@ -267,11 +271,10 @@ public final class SourceGenerator {
         }
         Map<String, Schema> defs = jsonSchema.get$defs();
         if (defs != null && !defs.isEmpty()) {
+            if (!jsonSchema.has$ref()) {
+                renameDefinitionsNamedLike(finalSchemaName, defs.keySet());
+            }
             definitionsInReferenceOrder(defs).forEach((s, schema) -> {
-                if (!s.equals("//") && !jsonSchema.has$ref() && getClassName(s).equals(finalSchemaName)) {
-                    // the top level type has this name already
-                    context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + s, finalSchemaName + "Definition");
-                }
                 if (s.equals("//")) {
                     if (!jsonSchema.hasDescription()) {
                         jsonSchema.setDescription(String.valueOf(schema));
@@ -288,6 +291,30 @@ public final class SourceGenerator {
             });
         }
         context.addDefinition(currentInputFileName + "#/" + finalSchemaName, jsonSchema);
+    }
+
+    /**
+     * Give the definitions that would have the name of the top level type a name that no other definition has.
+     */
+    private void renameDefinitionsNamedLike(String topLevelName, Set<String> definitions) {
+        Map<String, String> classNames = new LinkedHashMap<>();
+        for (String definition : definitions) {
+            // a definition of a scalar can have a name that is no class name, such as 123
+            if (!definition.equals("//") && definition.codePoints().anyMatch(c -> c < 128 && Character.isLetter(c))) {
+                classNames.put(definition, getClassName(definition));
+            }
+        }
+        Set<String> usedNames = new HashSet<>(classNames.values());
+        usedNames.add(topLevelName);
+        classNames.forEach((definition, className) -> {
+            if (className.equals(topLevelName)) {
+                String newName = topLevelName;
+                while (!usedNames.add(newName)) {
+                    newName += "Definition";
+                }
+                context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition, newName);
+            }
+        });
     }
 
     private static String getTopLevelName(Schema jsonSchema, String inputFileName) {
@@ -581,12 +608,16 @@ public final class SourceGenerator {
                 validateMemberNameCollisions(jsonSchema);
             }
             List<String> requiredProperties = (jsonSchema.getRequired() != null) ? jsonSchema.getRequired() : new ArrayList<>();
+            Set<String> enclosingPropertyTypeNames = propertyTypeNames;
+            propertyTypeNames = new HashSet<>();
+            properties.keySet().forEach(name -> propertyTypeNames.add(capitalize(getPropertyName(name))));
             jsonSchema.getProperties().entrySet().forEach(entry -> addField(
                     builder,
                     entry.getKey(),
                     entry.getValue(),
                     requiredProperties.contains(entry.getKey())
                 ));
+            propertyTypeNames = enclosingPropertyTypeNames;
 
             if (shouldGenerateAdditionalProperties(jsonSchema)) {
                 addAdditionalField(jsonSchema, builder);
@@ -748,7 +779,7 @@ public final class SourceGenerator {
             } else {
                 boolean nullable = TypeAggregator.isNullable(additionalProperties, true);
                 // Map value types cannot be primitive Java types.
-                TypeDef valueType = boxPrimitive(getPropertyType(objectBuilder, additionalProperties, name + "Item"));
+                TypeDef valueType = boxPrimitive(getPropertyType(objectBuilder, additionalProperties, getItemName(name)));
                 return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING,
                     isKotlin() && nullable ? TypeAggregator.makeNullable(valueType) : valueType);
             }
@@ -839,7 +870,7 @@ public final class SourceGenerator {
         boolean nullable = TypeAggregator.isNullable(items, true);
         Class<?> listType = schema.isUniqueItems() != null && schema.isUniqueItems() ? Set.class : List.class;
         // a nested type with the name of the collection would hide the collection
-        String itemName = getClassName(propertyName).equals(listType.getSimpleName()) ? propertyName + "Item" : propertyName;
+        String itemName = getClassName(propertyName).equals(listType.getSimpleName()) ? getItemName(propertyName) : propertyName;
         TypeDef propertyType = getPropertyType(objectBuilder, items, itemName);
         if (propertyType instanceof TypeDef.Primitive primitive) {
             propertyType = primitive.wrapperType();
@@ -851,6 +882,14 @@ public final class SourceGenerator {
         return TypeDef.parameterized(
             listType,
             TypeAggregator.annotate(propertyType, annotations));
+    }
+
+    private String getItemName(String propertyName) {
+        String itemName = propertyName + "Item";
+        while (propertyTypeNames.contains(capitalize(itemName))) {
+            itemName += "Item";
+        }
+        return itemName;
     }
 
     private TypeDef buildInnerType(ObjectDefBuilder objectBuilder, String propertyName, Schema schema) {
