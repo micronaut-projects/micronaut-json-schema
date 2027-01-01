@@ -15,7 +15,25 @@ The following file will be created on the classpath: `META-INF/schemas/llama.sch
 
 [source,json]
 ----
-include::test-suite-validator-tck/src/main/resources/expected-llama.schema.json[]
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "classpath:META-INF/schemas/llama.schema.json",
+  "title": "Llama",
+  "description": "A llama.",
+  "type": "object",
+  "properties": {
+    "age": {
+      "description": "The age",
+      "type": "integer",
+      "minimum": 0
+    },
+    "name": {
+      "description": "The name",
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}
 ----
 
 It can be used in your application and will be included in the jar file.
