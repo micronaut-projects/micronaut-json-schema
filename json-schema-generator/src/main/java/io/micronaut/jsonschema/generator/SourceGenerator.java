@@ -20,6 +20,7 @@ import io.micronaut.inject.processing.ProcessingException;
 import io.micronaut.inject.visitor.VisitorContext;
 import io.micronaut.jsonschema.GeneratedFromJsonSchema;
 import io.micronaut.jsonschema.generator.aggregator.AnnotationsAggregator;
+import io.micronaut.jsonschema.generator.aggregator.TypeAggregator;
 import io.micronaut.jsonschema.generator.loaders.FileLoader;
 import io.micronaut.jsonschema.generator.utils.GeneratorContext;
 import io.micronaut.jsonschema.generator.utils.SourceGeneratorConfig;
@@ -51,6 +52,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -75,6 +77,7 @@ import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getCla
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getConstantName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getPropertyName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getTypeDefFromJson;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.hasClassName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.isOnlyLetters;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.unicodeToString;
 import static io.micronaut.jsonschema.generator.loaders.FileProcessor.getFileName;
@@ -102,6 +105,8 @@ public final class SourceGenerator {
     private final io.micronaut.sourcegen.generator.SourceGenerator sourceGenerator;
     private final GeneratorContext context;
     private String discriminatorProperty = "";
+    /** The names that are taken by nested types for the properties of the current type. */
+    private Set<String> propertyTypeNames = new HashSet<>();
 
     /**
      * Constructs a new {@link SourceGenerator} instance based on the provided programming language.
@@ -150,9 +155,9 @@ public final class SourceGenerator {
      * {@code inputStream}, {@code jsonUrl}, or {@code jsonFile} in the configuration and generates code from the schema.
      * </p>
      * <p>
-     * If the {@code outputFileName} exists, the method generates a single source file from the schema with that file name.
-     * Otherwise, the method generates all objects defined in the schema inside the specified {@code outputPath}
-     * (and {@code outputPackageName} if available).
+     * The method generates all objects defined in the schema inside the specified {@code outputPath}
+     * (and {@code outputPackageName} if available). If the {@code outputFileName} exists, it is the name of the top level
+     * object. Otherwise, the name is derived from the title or the input file name.
      * </p>
      *
      * @param config The {@link SourceGeneratorConfig} object that contains the configuration for source code generation,
@@ -170,11 +175,9 @@ public final class SourceGenerator {
             Schema jsonSchema = getJsonSchema(config);
             assert jsonSchema != null;
             setInputFileName(getInputFileName() != null ? getInputFileName() : config.getInputName());
-            if (config.outputFileName() != null && !config.outputFileName().isBlank()) {
-                return generateSingleSchema(config, jsonSchema, false);
-            }
+            SchemaReferenceCompositionSupport.composeLocalAllOfReferences(jsonSchema);
             saveDefinitions(jsonSchema);
-            return generateSingleSchema(config, jsonSchema, false);
+            return generateSingleSchema(config, jsonSchema);
         }
         return null;
     }
@@ -194,7 +197,7 @@ public final class SourceGenerator {
         // The record pipeline may pass a schema that was already prepared in memory.
         // Register definitions from that schema instead of loading/parsing it again.
         saveDefinitions(jsonSchema);
-        return generateSingleSchema(config, jsonSchema, true);
+        return generateSingleSchema(config, jsonSchema);
     }
 
     /**
@@ -213,6 +216,7 @@ public final class SourceGenerator {
                 assert jsonSchema != null;
                 String fileName = path.toString().substring(jsonFolder.toString().length() + 1);
                 setInputFileName(fileName);
+                SchemaReferenceCompositionSupport.composeLocalAllOfReferences(jsonSchema);
                 schemas.put(jsonSchema, fileName);
                 saveDefinitions(jsonSchema);
             });
@@ -231,20 +235,12 @@ public final class SourceGenerator {
         });
     }
 
-    private File generateSingleSchema(SourceGeneratorConfig config, Schema jsonSchema, boolean generateDefinitionTypesForNamedOutput) throws IOException {
-        // single java object is generated
+    private File generateSingleSchema(SourceGeneratorConfig config, Schema jsonSchema) throws IOException {
         if (config.outputFileName() != null && !config.outputFileName().isBlank()) {
-            var outputFileName = config.outputFileName();
-            // remove extension from file name if there is
-            if (config.outputFileName().contains(".")) {
-                outputFileName = outputFileName.substring(0, outputFileName.indexOf('.'));
-            }
+            var outputFileName = withoutExtension(config.outputFileName());
             File topLevelObject = generateFromSchema(jsonSchema, config.outputPath(), config.outputPackageName(), outputFileName);
-            if (generateDefinitionTypesForNamedOutput) {
-                // Prepared schemas can still reference generated definition types even when
-                // the top-level output name is supplied by the pipeline.
-                generateDefinitionTypes(jsonSchema, config.outputPath(), config.outputPackageName());
-            }
+            // The top level type can reference the types of definitions, whatever its own name is.
+            generateDefinitionTypes(jsonSchema, config.outputPath(), config.outputPackageName());
             return topLevelObject;
         } else {
             return generateDefinitions(jsonSchema, config.outputPath(), config.outputPackageName());
@@ -253,9 +249,11 @@ public final class SourceGenerator {
 
     private void saveDefinitions(Schema jsonSchema) {
         String currentInputFileName = Objects.requireNonNull(inputFileName);
-        String title = jsonSchema.getTitle();
-        String schemaName = title != null ? title : currentInputFileName.substring(0, currentInputFileName.indexOf('.'));
-        String finalSchemaName = getClassName(schemaName);
+        SourceGeneratorConfig config = context.getConfiguration();
+        String outputFileName = config.outputFileName();
+        // the output file name does not apply to a folder of schemas
+        String finalSchemaName = config.inputFolder() == null && outputFileName != null && !outputFileName.isBlank()
+            ? withoutExtension(outputFileName) : getTopLevelName(jsonSchema, currentInputFileName);
 
         // save all definition and oneOf types
         List<Schema> oneOfs = jsonSchema.getOneOf();
@@ -274,7 +272,10 @@ public final class SourceGenerator {
         }
         Map<String, Schema> defs = jsonSchema.get$defs();
         if (defs != null && !defs.isEmpty()) {
-            defs.forEach((s, schema) -> {
+            if (!jsonSchema.has$ref()) {
+                renameDefinitionsNamedLike(finalSchemaName, defs.keySet());
+            }
+            definitionsInReferenceOrder(defs).forEach((s, schema) -> {
                 if (s.equals("//")) {
                     if (!jsonSchema.hasDescription()) {
                         jsonSchema.setDescription(String.valueOf(schema));
@@ -293,13 +294,81 @@ public final class SourceGenerator {
         context.addDefinition(currentInputFileName + "#/" + finalSchemaName, jsonSchema);
     }
 
+    /**
+     * Give the definitions that would have the name of the top level type a name that no other definition has.
+     */
+    private void renameDefinitionsNamedLike(String topLevelName, Set<String> definitions) {
+        Map<String, String> classNames = new LinkedHashMap<>();
+        for (String definition : definitions) {
+            // a definition of a scalar can have a name that is no class name, such as 123
+            if (!definition.equals("//") && hasClassName(definition)) {
+                classNames.put(definition, getClassName(definition));
+            }
+        }
+        Set<String> usedNames = new HashSet<>(classNames.values());
+        usedNames.add(topLevelName);
+        classNames.forEach((definition, className) -> {
+            if (className.equals(topLevelName)) {
+                StringBuilder newName = new StringBuilder(topLevelName);
+                while (!usedNames.add(newName.toString())) {
+                    newName.append("Definition");
+                }
+                context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition, newName.toString());
+            }
+        });
+    }
+
+    private static String getTopLevelName(Schema jsonSchema, String inputFileName) {
+        String title = jsonSchema.getTitle();
+        return getClassName(title != null ? title : withoutExtension(inputFileName));
+    }
+
+    private static String withoutExtension(String fileName) {
+        int extension = fileName.indexOf('.');
+        return extension < 0 ? fileName : fileName.substring(0, extension);
+    }
+
+    /**
+     * Order definitions so that the ones whose type depends on the type of another definition, such as an array
+     * of it, come after that definition.
+     */
+    private static Map<String, Schema> definitionsInReferenceOrder(Map<String, Schema> defs) {
+        Map<String, Schema> ordered = new LinkedHashMap<>();
+        Set<String> visited = new HashSet<>();
+        defs.forEach((name, schema) -> addInReferenceOrder(name, schema, defs, visited, ordered));
+        return ordered;
+    }
+
+    private static void addInReferenceOrder(String name, Schema schema, Map<String, Schema> defs,
+                                            Set<String> visited, Map<String, Schema> ordered) {
+        if (visited.add(name)) {
+            addReferencedDefinitions(schema, defs, visited, ordered);
+            ordered.put(name, schema);
+        }
+    }
+
+    private static void addReferencedDefinitions(Schema schema, Map<String, Schema> defs,
+                                                 Set<String> visited, Map<String, Schema> ordered) {
+        String referenced = SchemaReferenceCompositionSupport.localDefinitionName(schema.get$ref());
+        if (referenced != null && defs.containsKey(referenced)) {
+            addInReferenceOrder(referenced, defs.get(referenced), defs, visited, ordered);
+        }
+        if (schema.getItems() != null) {
+            addReferencedDefinitions(schema.getItems(), defs, visited, ordered);
+        }
+        if (schema.getContains() != null) {
+            addReferencedDefinitions(schema.getContains(), defs, visited, ordered);
+        }
+        if (schema.hasAnyOf()) {
+            schema.getAnyOf().forEach(option -> addReferencedDefinitions(option, defs, visited, ordered));
+        }
+    }
+
     @Nullable
     private File generateDefinitions(Schema jsonSchema, Path outputPath, String packageName) throws IOException {
         // generate top level schema
         String currentInputFileName = Objects.requireNonNull(inputFileName);
-        String title = jsonSchema.getTitle();
-        String schemaName = title != null ? title : currentInputFileName.substring(0, currentInputFileName.indexOf('.'));
-        schemaName = getClassName(schemaName);
+        String schemaName = getTopLevelName(jsonSchema, currentInputFileName);
 
         File topLevelObject = generateFromSchema(jsonSchema, outputPath, packageName, schemaName);
 
@@ -314,10 +383,14 @@ public final class SourceGenerator {
             defs.entrySet()
                 .stream()
                 // Only emit definitions that were registered as real Java types while resolving references.
-                .filter(definition -> !definition.getKey().equals("//") && context.isDefinitionClass(inputFileName + DEF_SCHEMA_REF_PREFIX + definition.getKey()))
+                .filter(definition -> {
+                    String key = inputFileName + DEF_SCHEMA_REF_PREFIX + definition.getKey();
+                    // A definition that only refers to another document has no type of its own.
+                    return !definition.getKey().equals("//") && context.hasDefinition(key) && context.isDefinitionClass(key);
+                })
                 .forEach(definition -> {
                     try {
-                        var className = getClassName(definition.getKey());
+                        var className = context.getDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition.getKey());
                         generateFromSchema(definition.getValue(), outputPath, packageName, className);
                     } catch (IOException e) {
                         throw new RuntimeException(e);
@@ -536,12 +609,17 @@ public final class SourceGenerator {
                 validateMemberNameCollisions(jsonSchema);
             }
             List<String> requiredProperties = (jsonSchema.getRequired() != null) ? jsonSchema.getRequired() : new ArrayList<>();
+            Set<String> enclosingPropertyTypeNames = propertyTypeNames;
+            propertyTypeNames = new HashSet<>();
+            properties.keySet().stream().filter(TypeAggregator::hasClassName)
+                .forEach(name -> propertyTypeNames.add(getClassName(getPropertyName(name))));
             jsonSchema.getProperties().entrySet().forEach(entry -> addField(
                     builder,
                     entry.getKey(),
                     entry.getValue(),
                     requiredProperties.contains(entry.getKey())
                 ));
+            propertyTypeNames = enclosingPropertyTypeNames;
 
             if (shouldGenerateAdditionalProperties(jsonSchema)) {
                 addAdditionalField(jsonSchema, builder);
@@ -610,6 +688,7 @@ public final class SourceGenerator {
             propertyDef.addAnnotation(getJsonPropertyAnn(propertyName));
         }
 
+        boolean nullable = TypeAggregator.isNullable(schema, isRequired);
         TypeDef propertyType = getPropertyType(objectBuilder, schema, name);
         if (context.isJsonSchemaRecordsProfile() && !isRequired && propertyType instanceof TypeDef.Primitive primitive) {
             // Optional record-profile properties represent absence, so scalar types must be boxed.
@@ -617,9 +696,10 @@ public final class SourceGenerator {
         }
         // add annotations
         var annotations = AnnotationsAggregator.getAnnotations(schema, propertyType, isRequired);
-        if (!annotations.isEmpty()) {
-            propertyType = propertyType.annotated(annotations);
+        if (nullable && isKotlin()) {
+            propertyType = makePropertyNullable(objectBuilder, schema, propertyType);
         }
+        propertyType = TypeAggregator.annotate(propertyType, annotations);
         propertyDef.ofType(propertyType);
 
         // add javadoc
@@ -663,6 +743,23 @@ public final class SourceGenerator {
         objectBuilder.addProperty(property);
     }
 
+    private static TypeDef makePropertyNullable(ObjectDefBuilder objectBuilder, Schema schema, TypeDef propertyType) {
+        if (schema.hasConstValue() && objectBuilder instanceof ClassDef.ClassDefBuilder) {
+            // a constant in a class is a field with an initial value, so it is never absent
+            return propertyType;
+        }
+        TypeDef type = propertyType;
+        if (type.equals(TypeDef.THIS)) {
+            // the self type cannot be made nullable
+            type = switch (objectBuilder) {
+                case RecordDef.RecordDefBuilder builder -> builder.build().asTypeDef();
+                case ClassDef.ClassDefBuilder builder -> builder.build().asTypeDef();
+                default -> type;
+            };
+        }
+        return TypeAggregator.makeNullable(type);
+    }
+
     private TypeDef getPropertyType(ObjectDefBuilder objectBuilder, Schema schema, String name) {
         if (context.isJsonSchemaRecordsProfile() && SchemaReferenceCompositionSupport.hasUnsupportedAllOf(schema)) {
             // At property level an ambiguous allOf is recoverable: keep generating the owner type
@@ -684,16 +781,20 @@ public final class SourceGenerator {
         } else if (propertyType.equals(TypeDef.OBJECT) && schema.hasProperties()) {
             propertyType = buildInnerType(objectBuilder, name, schema);
         } else if (propertyType.equals(TypeDef.OBJECT) && schema.hasAdditionalProperties()) {
-            Schema additionalProperties = Objects.requireNonNull(schema.getAdditionalProperties());
-            if (additionalProperties.equals(Schema.TRUE)) {
-                return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING, TypeDef.OBJECT);
-            } else {
-                return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING,
-                    // Map value types cannot be primitive Java types.
-                    boxPrimitive(getPropertyType(objectBuilder, additionalProperties, name + "Item")));
-            }
+            propertyType = getMapTypeDef(objectBuilder, name, Objects.requireNonNull(schema.getAdditionalProperties()));
         }
         return propertyType;
+    }
+
+    private TypeDef getMapTypeDef(ObjectDefBuilder objectBuilder, String name, Schema additionalProperties) {
+        TypeDef valueType = TypeDef.OBJECT;
+        if (!additionalProperties.equals(Schema.TRUE)) {
+            boolean nullable = TypeAggregator.isNullable(additionalProperties, true);
+            // Map value types cannot be primitive Java types.
+            valueType = TypeAggregator.withNullability(
+                boxPrimitive(getPropertyType(objectBuilder, additionalProperties, getItemName(name))), nullable);
+        }
+        return TypeDef.parameterized(ClassTypeDef.of(Map.class), TypeDef.STRING, valueType);
     }
 
     private boolean hasUnsupportedPropertyShape(Schema schema) {
@@ -776,14 +877,26 @@ public final class SourceGenerator {
             // Convert item type ["T", "null"] into the generator's existing nullable annotation path.
             items.setNullable(true);
         }
-        TypeDef propertyType = getPropertyType(objectBuilder, items, propertyName);
+        boolean nullable = TypeAggregator.isNullable(items, true);
+        Class<?> listType = schema.isUniqueItems() != null && schema.isUniqueItems() ? Set.class : List.class;
+        // a nested type with the name of the collection would hide the collection
+        String itemName = getClassName(propertyName).equals(listType.getSimpleName()) ? getItemName(propertyName) : propertyName;
+        TypeDef propertyType = getPropertyType(objectBuilder, items, itemName);
         if (propertyType instanceof TypeDef.Primitive primitive) {
             propertyType = primitive.wrapperType();
         }
         var annotations = AnnotationsAggregator.getAnnotations(items, propertyType, false);
         return TypeDef.parameterized(
-            (schema.isUniqueItems() != null && schema.isUniqueItems()) ? Set.class : List.class,
-            propertyType.annotated(annotations));
+            listType,
+            TypeAggregator.annotate(TypeAggregator.withNullability(propertyType, nullable), annotations));
+    }
+
+    private String getItemName(String propertyName) {
+        StringBuilder itemName = new StringBuilder(propertyName).append("Item");
+        while (!propertyTypeNames.add(getClassName(itemName.toString()))) {
+            itemName.append("Item");
+        }
+        return itemName.toString();
     }
 
     private TypeDef buildInnerType(ObjectDefBuilder objectBuilder, String propertyName, Schema schema) {
@@ -834,6 +947,13 @@ public final class SourceGenerator {
 
     public static VisitorContext.Language getLanguage() {
         return Objects.requireNonNull(language);
+    }
+
+    /**
+     * @return Whether Kotlin sources are generated, where nullability is a part of the type
+     */
+    public static boolean isKotlin() {
+        return language == VisitorContext.Language.KOTLIN;
     }
 
     /**

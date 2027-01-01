@@ -18,7 +18,7 @@ All the supported configuration options are:
 | `packageName`
 | The package name of the generated source files. This is an optional field.
 | `outputFileName`
-| The file name of the generated source file. This field is taken into account when there is only one bean generated. If not specified, schema's title or schema file's name is considered for the generated file. This is an optional field.
+| The file name of the generated source file. This is the name of the top level type of a single input schema. The types of its definitions are named after the definitions. If not specified, schema's title or schema file's name is considered for the generated file. This is an optional field.
 | `acceptedUrlPatterns`
 | A String list that has allowed URL patterns that are accepted for the references inside the schema. This is an optional field. The default pattern is `"^https://.*/.*.json"`.
 |===

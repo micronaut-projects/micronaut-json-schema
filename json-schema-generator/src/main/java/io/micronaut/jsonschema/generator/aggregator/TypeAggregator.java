@@ -20,6 +20,7 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.util.CollectionUtils;
 import io.micronaut.jsonschema.generator.SourceGenerator;
 import io.micronaut.jsonschema.generator.utils.GeneratorContext;
+import io.micronaut.sourcegen.model.AnnotationDef;
 import io.micronaut.sourcegen.model.ClassTypeDef;
 import io.micronaut.sourcegen.model.TypeDef;
 import org.jspecify.annotations.Nullable;
@@ -143,16 +144,16 @@ public final class TypeAggregator {
         if (schemaTypes != null && schemaTypes.size() > 1) {
             if (schemaTypes.size() == 2 && schemaTypes.contains(NULL)) {
                 nullable = true;
+                // Copy the list, because schemas can share it.
+                var typeList = new java.util.ArrayList<>(schemaTypes);
+                typeList.remove(NULL);
+                schemaTypes = typeList;
                 if (context.isJsonSchemaRecordsProfile()) {
                     // Record generation treats type ["T", "null"] as value nullability,
                     // not as a Java union type.
                     schema.setNullable(true);
+                    schema.setType(typeList);
                 }
-                // Preserve the old generator's in-place list mutation. In the record profile,
-                // copy first so we do not mutate a list while it may be shared by the parser/model.
-                var typeList = context.isJsonSchemaRecordsProfile() ? new java.util.ArrayList<>(schema.getType()) : schema.getType();
-                typeList.remove(NULL);
-                schema.setType(typeList);
             } else {
                 if (context.isJsonSchemaRecordsProfile()) {
                     context.warn(UNSUPPORTED_KEYWORD, "Multiple non-null JSON Schema types are not supported at property level; using java.lang.Object");
@@ -163,7 +164,6 @@ public final class TypeAggregator {
                 return TypeDef.OBJECT;
             }
         }
-        schemaTypes = schema.getType();
         var type = schemaTypes != null && !schemaTypes.isEmpty() ? schemaTypes.get(0) : Schema.Type.OBJECT;
         TypeDef typeDef;
         TypeDef oracleExtendedTypeDef = null;
@@ -227,14 +227,16 @@ public final class TypeAggregator {
                         SourceGenerator.setInputFileName(location);
                         generator.generate(
                             context.getConfiguration().toBuilder().withInputStream(null)
-                                .withInputFolder(null).withJsonUrl(location).withJsonFile(null).build());
+                                .withInputFolder(null).withJsonUrl(location).withJsonFile(null)
+                                // the output file name is the name of the referring type
+                                .withOutputFileName(null).build());
                         SourceGenerator.setInputFileName(originalFileName);
                     } catch (IOException e) {
                         throw new RuntimeException(e);
                     }
                 }
             }
-            typeDef = context.getDefinitionType(ref);
+            typeDef = context.getReferenceType(ref);
         } else if (schema.hasConstValue()) {
             Object constVal = schema.getConstValue();
             if (constVal instanceof Boolean) {
@@ -438,6 +440,71 @@ public final class TypeAggregator {
         return nullSchemaFound ? nonNullSchema : null;
     }
 
+    /**
+     * Whether a value of the schema can be absent or null. Must be called before {@link #getTypeDefFromJson},
+     * which can normalize the schema.
+     *
+     * @param schema The schema
+     * @param required Whether the value is always present
+     * @return Whether the value is nullable
+     */
+    public static boolean isNullable(Schema schema, boolean required) {
+        if (schema.isNullable() != null) {
+            return schema.isNullable();
+        }
+        return !required
+            || schema.getType() != null && schema.getType().contains(NULL)
+            || schema.hasAnyOf() && schema.getAnyOf().stream().anyMatch(TypeAggregator::isNullSchema)
+            || schema.hasOneOf() && schema.getOneOf().stream().anyMatch(TypeAggregator::isNullSchema);
+    }
+
+    /**
+     * Make a type nullable, including types that already have annotations.
+     *
+     * @param type The type
+     * @return The nullable type
+     */
+    public static TypeDef makeNullable(TypeDef type) {
+        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef(ClassTypeDef annotated, List<AnnotationDef> annotations)) {
+            return annotated.makeNullable().annotated(annotations);
+        }
+        if (type instanceof TypeDef.AnnotatedTypeDef(TypeDef annotated, List<AnnotationDef> annotations)) {
+            return annotated.makeNullable().annotated(annotations);
+        }
+        return type.makeNullable();
+    }
+
+    /**
+     * Make a type nullable when Kotlin sources are generated.
+     *
+     * @param type The type
+     * @param nullable Whether the value is nullable
+     * @return The type to generate
+     */
+    public static TypeDef withNullability(TypeDef type, boolean nullable) {
+        return nullable && SourceGenerator.isKotlin() ? makeNullable(type) : type;
+    }
+
+    /**
+     * Add annotations to a type, next to those that it already has.
+     *
+     * @param type The type
+     * @param annotations The annotations to add
+     * @return The annotated type, or the same type without annotations to add
+     */
+    public static TypeDef annotate(TypeDef type, List<AnnotationDef> annotations) {
+        if (annotations.isEmpty()) {
+            return type;
+        }
+        if (type instanceof ClassTypeDef.AnnotatedClassTypeDef(ClassTypeDef annotated, List<AnnotationDef> existing)) {
+            return annotated.annotated(CollectionUtils.concat(existing, annotations));
+        }
+        if (type instanceof TypeDef.AnnotatedTypeDef(TypeDef annotated, List<AnnotationDef> existing)) {
+            return annotated.annotated(CollectionUtils.concat(existing, annotations));
+        }
+        return type.annotated(annotations);
+    }
+
     private static boolean isNullSchema(Schema schema) {
         List<Schema.Type> types = schema.getType();
         return types != null && types.size() == 1 && types.contains(NULL);
@@ -472,10 +539,20 @@ public final class TypeAggregator {
         }
     }
 
+    /**
+     * @param input A name in a schema
+     * @return Whether {@link #getClassName} can derive a class name from it, which needs a letter
+     */
+    public static boolean hasClassName(String input) {
+        return SourceVersion.isName(input)
+            ? input.codePoints().anyMatch(Character::isLetter)
+            : input.codePoints().anyMatch(c -> c < 128 && Character.isLetter(c));
+    }
+
     public static String getClassName(String input) {
         var identifier = getPropertyName(input);
-        while (!Character.isLetter(identifier.charAt(0))) {
-            identifier = identifier.substring(1);
+        while (!Character.isLetter(identifier.codePointAt(0))) {
+            identifier = identifier.substring(identifier.offsetByCodePoints(0, 1));
         }
         return capitalize(identifier);
     }

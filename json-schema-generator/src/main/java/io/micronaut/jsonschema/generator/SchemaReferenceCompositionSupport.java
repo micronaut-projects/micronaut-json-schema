@@ -17,10 +17,14 @@ package io.micronaut.jsonschema.generator;
 
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.jsonschema.model.Schema;
+import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -64,6 +68,247 @@ public final class SchemaReferenceCompositionSupport {
         prepareDefinitions(schema, schema, path);
         flattenLocalAllOfReferences(schema, schema, path);
         flattenRootReference(schema, schema, path);
+    }
+
+    /**
+     * Add the members of the local definitions that an {@code allOf} refers to to the schema with the
+     * {@code allOf}, when a reference alone cannot represent it: the schema has properties of its own,
+     * requires more properties or refers to more than one definition.
+     *
+     * <p>Unlike {@link #prepareLocalCompositionReferences(Schema)}, this keeps every other reference, so that an
+     * {@code allOf} that only wraps a reference, for example to add a description, still has the type of the
+     * definition. The definitions are not changed. A schema whose {@code allOf} refers to something else than a
+     * local object definition is left as it is.</p>
+     *
+     * @param schema The root schema, which is changed
+     * @since 2.5.1
+     */
+    public static void composeLocalAllOfReferences(Schema schema) {
+        Set<Schema> composed = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Schema> visited = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (schema.has$defs()) {
+            for (Schema definition : schema.get$defs().values()) {
+                composeAllOf(definition, schema, composed);
+                if (definition.getItems() == null && definition.getContains() == null) {
+                    // no types are generated for the items of a definition
+                    composeMembers(definition, schema, composed, visited);
+                }
+            }
+        }
+        composeAllOf(schema, schema, composed);
+        composeMembers(schema, schema, composed, visited);
+    }
+
+    private static void composeMembers(Schema schema, Schema documentRoot, Set<Schema> composed, Set<Schema> visited) {
+        if (!visited.add(schema)) {
+            return;
+        }
+        List<Schema> members = new ArrayList<>();
+        if (schema.hasProperties()) {
+            members.addAll(schema.getProperties().values());
+        } else if (schema.getAdditionalProperties() != null) {
+            // additional values next to properties have no generated type
+            members.add(schema.getAdditionalProperties());
+        }
+        if (schema.getItems() != null) {
+            members.add(schema.getItems());
+        }
+        if (schema.getContains() != null) {
+            members.add(schema.getContains());
+        }
+        if (schema.hasOneOf()) {
+            members.addAll(schema.getOneOf());
+        }
+        for (Schema member : members) {
+            composeAllOf(member, documentRoot, composed);
+            composeMembers(member, documentRoot, composed, visited);
+        }
+    }
+
+    private static void composeAllOf(Schema schema, Schema documentRoot, Set<Schema> composed) {
+        if (!composed.add(schema) || !schema.hasAllOf()) {
+            return;
+        }
+        List<Schema> definitions = new ArrayList<>();
+        // Collect everything that is included before adding it, because definitions can include each other.
+        List<Schema> included = new ArrayList<>();
+        if (!collectDefinitions(schema, documentRoot, definitions)
+            || !definitions.stream().allMatch(definition -> collectIncluded(definition, documentRoot, included))) {
+            return;
+        }
+        if (definitions.size() == 1 && !schema.hasProperties() && !requiresMore(schema, included)) {
+            return;
+        }
+        if (!definitions.isEmpty()) {
+            // loading the schema merged the reference of a branch into the schema
+            schema.set$ref(null);
+        }
+        for (Schema branch : schema.getAllOf()) {
+            addObjectMembers(schema, branch);
+        }
+        included.stream()
+            .filter(definition -> definition != schema)
+            .forEach(definition -> addObjectMembers(schema, definition));
+    }
+
+    /**
+     * Collect the definitions that the {@code allOf} of a schema refers to.
+     *
+     * @return False when it refers to something else than a local object definition
+     */
+    private static boolean collectDefinitions(Schema schema, Schema documentRoot, List<Schema> definitions) {
+        for (Schema branch : schema.getAllOf()) {
+            if (branch.has$ref()) {
+                Schema definition = resolveObjectDefinition(branch, documentRoot);
+                if (definition == null) {
+                    return false;
+                }
+                if (definition != schema && !containsInstance(definitions, definition)) {
+                    definitions.add(definition);
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean requiresMore(Schema schema, List<Schema> included) {
+        return schema.hasRequired() && !schema.getRequired().stream().allMatch(name ->
+            included.stream().anyMatch(other -> other.hasRequired() && other.getRequired().contains(name)));
+    }
+
+    /**
+     * Collect a definition and the definitions that it includes.
+     *
+     * @return False when it includes something else than a local object definition
+     */
+    private static boolean collectIncluded(Schema definition, Schema documentRoot, List<Schema> included) {
+        if (containsInstance(included, definition)) {
+            return true;
+        }
+        included.add(definition);
+        List<Schema> references = new ArrayList<>();
+        references.add(definition);
+        if (definition.hasAllOf()) {
+            references.addAll(definition.getAllOf());
+        }
+        for (Schema reference : references) {
+            if (reference.has$ref()) {
+                Schema other = resolveObjectDefinition(reference, documentRoot);
+                if (other == null || !collectIncluded(other, documentRoot, included)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean containsInstance(List<Schema> schemas, Schema schema) {
+        return schemas.stream().anyMatch(other -> other == schema);
+    }
+
+    /**
+     * Follow references, including those wrapped in an {@code allOf}, to a definition with properties or requirements.
+     */
+    private static Schema resolveObjectDefinition(Schema schema, Schema documentRoot) {
+        Set<Schema> path = Collections.newSetFromMap(new IdentityHashMap<>());
+        Schema resolved = schema;
+        while (resolved != null && resolved.has$ref() && (resolved == schema || !resolved.hasProperties() && !resolved.hasRequired())) {
+            if (!path.add(resolved)) {
+                return null;
+            }
+            long references = resolved.hasAllOf() ? resolved.getAllOf().stream().filter(Schema::has$ref).count() : 0;
+            if (references > 1) {
+                // a composition of its own
+                break;
+            }
+            resolved = resolveLocalDefinition(documentRoot, resolved.get$ref());
+        }
+        return resolved == null || resolved.isEnum() || hasUnsupportedBranchType(resolved) ? null : resolved;
+    }
+
+    private static void addObjectMembers(Schema schema, Schema definition) {
+        if (definition.hasType() && !schema.hasType()) {
+            schema.setType(new ArrayList<>(definition.getType()));
+        }
+        if (definition.hasProperties()) {
+            Map<String, Schema> properties = new LinkedHashMap<>();
+            if (schema.hasProperties()) {
+                properties.putAll(schema.getProperties());
+            }
+            definition.getProperties().forEach((name, property) ->
+                properties.merge(name, property, SchemaReferenceCompositionSupport::refineProperty));
+            schema.setProperties(properties);
+        }
+        if (definition.hasRequired()) {
+            Set<String> required = new LinkedHashSet<>();
+            if (schema.hasRequired()) {
+                required.addAll(schema.getRequired());
+            }
+            required.addAll(definition.getRequired());
+            schema.setRequired(new ArrayList<>(required));
+        }
+        if (schema.getAdditionalProperties() == null) {
+            schema.setAdditionalProperties(definition.getAdditionalProperties());
+        }
+    }
+
+    /**
+     * Combine the keywords of two schemas of a property in a new schema.
+     * Where both have a limit, the stricter one applies. Otherwise, the keyword of the refining schema applies.
+     */
+    private static Schema refineProperty(Schema refining, Schema base) {
+        if (refining == base) {
+            return base;
+        }
+        Schema property = new Schema().merge(base);
+        // Schema.merge would combine these, and change the nested schemas of the base
+        if (refining.hasType()) {
+            property.setType(null);
+        }
+        if (refining.isEnum()) {
+            property.setEnumValues(null);
+        }
+        if (refining.getItems() != null) {
+            property.setItems(null);
+        }
+        if (refining.getContains() != null) {
+            property.setContains(null);
+        }
+        if (refining.getAdditionalProperties() != null) {
+            property.setAdditionalProperties(null);
+        }
+        if (refining.hasOneOf()) {
+            property.setOneOf(null);
+        }
+        if (refining.hasAnyOf()) {
+            property.setAnyOf(null);
+        }
+        if (refining.getNot() != null) {
+            property.setNot(null);
+        }
+        property.merge(refining);
+        property.setMinLength(stricter(base.getMinLength(), refining.getMinLength(), true));
+        property.setMaxLength(stricter(base.getMaxLength(), refining.getMaxLength(), false));
+        property.setMinItems(stricter(base.getMinItems(), refining.getMinItems(), true));
+        property.setMaxItems(stricter(base.getMaxItems(), refining.getMaxItems(), false));
+        property.setMinContains(stricter(base.getMinContains(), refining.getMinContains(), true));
+        property.setMaxContains(stricter(base.getMaxContains(), refining.getMaxContains(), false));
+        property.setMinimum(stricter(base.getMinimum(), refining.getMinimum(), true));
+        property.setMaximum(stricter(base.getMaximum(), refining.getMaximum(), false));
+        property.setExclusiveMinimum(stricter(base.getExclusiveMinimum(), refining.getExclusiveMinimum(), true));
+        property.setExclusiveMaximum(stricter(base.getExclusiveMaximum(), refining.getExclusiveMaximum(), false));
+        return property;
+    }
+
+    /**
+     * @return The higher of two lower limits or the lower of two upper limits
+     */
+    private static <T> @Nullable T stricter(@Nullable T base, @Nullable T refining, boolean lowerLimit) {
+        if (base instanceof Number && refining instanceof Number) {
+            int comparison = new BigDecimal(base.toString()).compareTo(new BigDecimal(refining.toString()));
+            return comparison > 0 == lowerLimit ? base : refining;
+        }
+        return refining != null ? refining : base;
     }
 
     /**
@@ -289,7 +534,7 @@ public final class SchemaReferenceCompositionSupport {
         return documentRoot.get$defs().get(definitionName);
     }
 
-    private static String localDefinitionName(String ref) {
+    static @Nullable String localDefinitionName(String ref) {
         if (ref == null) {
             return null;
         }

@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.AbstractMap;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +33,13 @@ import java.util.Objects;
 import java.util.Set;
 
 import static io.micronaut.jsonschema.generator.SourceGenerator.getInputFileName;
+import static io.micronaut.jsonschema.generator.SourceGenerator.isKotlin;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.annotate;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getClassName;
 import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.getTypeDefFromJson;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.isNullable;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.makeNullable;
+import static io.micronaut.jsonschema.generator.aggregator.TypeAggregator.withNullability;
 import static io.micronaut.jsonschema.model.Schema.DEF_SCHEMA_REF_PREFIX;
 import static io.micronaut.jsonschema.model.Schema.ONE_OF_SCHEMA_REF_PREFIX;
 
@@ -50,6 +56,8 @@ public final class GeneratorContext {
     private final HashMap<String, Map.Entry<TypeDef, Boolean>> DEFINITIONS = new HashMap<>();
     private final HashMap<String, LinkedList<String>> TEMP_DEFINITIONS = new HashMap<>();
     private final HashMap<String, @Nullable Schema> ONE_OF_SET = new HashMap<>();
+    private final Map<String, String> definitionClassNames = new HashMap<>();
+    private final Set<String> nullableDefinitions = new HashSet<>();
     private final List<Warning> warnings = new LinkedList<>();
     private boolean addGeneratedJsonSchemaAnnotation;
     private boolean jsonSchemaRecordsProfile;
@@ -61,6 +69,37 @@ public final class GeneratorContext {
 
     public TypeDef getDefinitionType(String key) {
         return getDefinition(key).getKey();
+    }
+
+    /**
+     * Get the type of a value that refers to a definition.
+     *
+     * @param key The key of the definition
+     * @return The type, which is nullable in Kotlin when the definition accepts null
+     */
+    public TypeDef getReferenceType(String key) {
+        TypeDef type = getDefinitionType(key);
+        return nullableDefinitions.contains(unifyKey(key)) ? makeNullable(type) : type;
+    }
+
+    /**
+     * Set the name of the class that is generated for a definition, when it differs from the name of the definition.
+     *
+     * @param key The key of the definition
+     * @param className The simple name of the class
+     */
+    public void setDefinitionClassName(String key, String className) {
+        definitionClassNames.put(unifyKey(key), className);
+    }
+
+    /**
+     * @param key The key of a definition
+     * @return The simple name of the class that is generated for the definition
+     */
+    public String getDefinitionClassName(String key) {
+        String unifiedKey = unifyKey(key);
+        String className = definitionClassNames.get(unifiedKey);
+        return className != null ? className : getClassName(unifiedKey.substring(unifiedKey.lastIndexOf('/') + 1));
     }
 
     private Map.Entry<TypeDef, Boolean> getDefinition(String key) {
@@ -105,26 +144,32 @@ public final class GeneratorContext {
                 addTempDefinition(unifiedKey, referredKey);
             } else {
                 var entry = getDefinition(referredKey);
+                copyNullability(referredKey, unifiedKey);
                 addDefinition(unifiedKey, entry.getKey(), entry.getValue());
             }
         } else {
             var typeDef = getTypeDefFromJson(definition, this);
             assert typeDef != null;
-            boolean isClass = !typeDef.isPrimitive() && !typeDef.equals(TypeDef.STRING)
-                && !typeDef.equals(ClassTypeDef.of(Float.class))
-                && !typeDef.equals(ClassTypeDef.of(Integer.class))
-                && !typeDef.equals(TypeDef.of(List.class));
+            // other types, such as UUID for a string with that format, exist already
+            boolean isClass = typeDef.equals(TypeDef.OBJECT);
             if (isClass) {
                 // classes get generated later
-                typeDef = ClassTypeDef.of(getClassName(unifiedKey.substring(unifiedKey.lastIndexOf('/') + 1)));
+                typeDef = ClassTypeDef.of(getDefinitionClassName(unifiedKey));
             } else if (typeDef.equals(TypeDef.of(List.class))) {
                 typeDef = getListTypeDef(definition, typeDef);
             }
             var annotations = AnnotationsAggregator.getAnnotations(definition, typeDef, false);
-            if (!annotations.isEmpty()) {
-                typeDef = typeDef.annotated(annotations);
+            if (isKotlin() && isNullable(definition, true)) {
+                // kept apart from the type, because the type also names the class itself
+                nullableDefinitions.add(unifiedKey);
             }
-            addDefinition(unifiedKey, typeDef, isClass);
+            addDefinition(unifiedKey, annotate(typeDef, annotations), isClass);
+        }
+    }
+
+    private void copyNullability(String fromKey, String toKey) {
+        if (nullableDefinitions.contains(fromKey)) {
+            nullableDefinitions.add(toKey);
         }
     }
 
@@ -147,9 +192,7 @@ public final class GeneratorContext {
             }
         }
         var annotations = AnnotationsAggregator.getAnnotations(items, innerType, false);
-        if (!annotations.isEmpty()) {
-            innerType = innerType.annotated(annotations);
-        }
+        innerType = annotate(withNullability(innerType, isNullable(items, true)), annotations);
         typeDef = TypeDef.parameterized(
             (definition.isUniqueItems() != null && definition.isUniqueItems()) ? Set.class : List.class,
             innerType);
@@ -169,6 +212,7 @@ public final class GeneratorContext {
         if (tempDefinitions != null) {
             tempDefinitions.forEach(ref -> {
                 DEFINITIONS.put(ref, newDef);
+                copyNullability(defKey, ref);
             });
         }
     }
@@ -202,6 +246,8 @@ public final class GeneratorContext {
         DEFINITIONS.clear();
         ONE_OF_SET.clear();
         TEMP_DEFINITIONS.clear();
+        definitionClassNames.clear();
+        nullableDefinitions.clear();
         warnings.clear();
     }
 

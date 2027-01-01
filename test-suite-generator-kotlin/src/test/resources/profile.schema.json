@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Profile",
+  "type": "object",
+  "required": ["id", "name", "nickname"],
+  "properties": {
+    "id": { "$ref": "#/$defs/id" },
+    "name": { "type": "string", "minLength": 1 },
+    "nickname": { "type": ["string", "null"] },
+    "age": { "type": "integer", "minimum": 0 },
+    "parent": { "$ref": "#" },
+    "tags": { "type": "array", "items": { "type": ["string", "null"] } },
+    "address": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] },
+    "values": { "type": "object", "additionalProperties": { "type": "object", "properties": { "a": { "type": "string" } } } },
+    "valuesItem": { "type": "object", "additionalProperties": { "type": "object", "properties": { "b": { "type": "string" } } } },
+    "listItem": { "type": "object", "properties": { "label": { "type": "string" } } },
+    "list": { "type": "array", "items": { "allOf": [{ "$ref": "#/$defs/Place" }, { "properties": { "street": { "type": "string" } } }] } }
+  },
+  "$defs": {
+    "id": { "type": "string", "format": "uuid" },
+    "Place": { "type": "object", "required": ["city"], "properties": { "city": { "type": "string" } } }
+  }
+}
