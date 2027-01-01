@@ -215,6 +215,60 @@ build = [
 </div>
 </p>
 </div>
+<div class="openblock multi-language-text lang-scala">
+<div class="content">
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+For Scala, set up the Micronaut compiler plugin as described in the <a href="https://micronaut-projects.github.io/micronaut-scala/1.0.0-M4/guide/#buildTools">Micronaut Scala guide</a>, and add <code>micronaut-json-schema-processor</code> to the compile classpath, for example with the <code>compileOnly</code> configuration in Gradle. The Micronaut compiler plugin for Scala loads processors from there instead of from an annotation processor path.
+</td>
+</tr>
+</table>
+</div>
+<div class="paragraph">
+<p>The Scala examples in this guide also use <code>@Serdeable</code>, so they need the processor of Micronaut Serialization and the Scala runtime support. In Gradle:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-groovy hljs" data-lang="groovy">dependencies {
+    scalaCompilerPlugins "io.micronaut.scala:micronaut-inject-scala_3.9.0:1.0.0-M4" <i class="conum" data-value="1"></i><b>(1)</b>
+    compileOnly "io.micronaut.jsonschema:micronaut-json-schema-processor:2.5.1-SNAPSHOT"
+    compileOnly("io.micronaut.serde:micronaut-serde-processor:3.2.6") { <i class="conum" data-value="2"></i><b>(2)</b>
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME)) <i class="conum" data-value="3"></i><b>(3)</b>
+        }
+    }
+    implementation "io.micronaut.serde:micronaut-serde-jackson"
+    runtimeOnly "io.micronaut.scala:micronaut-runtime-scala:1.0.0-M4" <i class="conum" data-value="4"></i><b>(4)</b>
+}</code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>The compiler plugin. The suffix of its name is the full Scala version of the application.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Without this processor, an object that is validated against its schema is not serialized correctly, and the validator can miss violations.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td><code>compileOnly</code> leaves out the runtime dependencies of a dependency, and this processor needs its own to run. This asks for them for the processor only. See <a href="https://micronaut-projects.github.io/micronaut-scala/1.0.0-M4/guide/#_compile_time_visitors">Compile-time visitors</a> in the Micronaut Scala guide.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Reads and writes <code>Option</code>, Scala collections and enums.</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
 <div class="paragraph">
 <p>and the Micronaut JSON Schema Annotations dependency to compile classpath:
         <div class="listingblock multi-language-sample">
@@ -408,6 +462,29 @@ class Llama {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">package io.micronaut.jsonschema.test
+
+import com.fasterxml.jackson.annotation.{JsonInclude, JsonPropertyDescription}
+import io.micronaut.jsonschema.JsonSchema
+import io.micronaut.serde.annotation.Serdeable
+import jakarta.validation.constraints.{NotBlank, PositiveOrZero}
+
+/** A llama. */ // <b class="conum">(4)</b>
+@JsonSchema // <b class="conum">(1)</b>
+@Serdeable // <b class="conum">(2)</b>
+case class Llama(
+    @JsonPropertyDescription("The name")
+    @NotBlank // <b class="conum">(3)</b>
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    name: String,
+    @JsonPropertyDescription("The age")
+    @PositiveOrZero // <b class="conum">(3)</b>
+    age: Integer
+)</code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -436,24 +513,23 @@ documentation and add <code>Serdeable</code> annotation to the bean.</td>
 <div class="listingblock">
 <div class="content">
 <pre class="highlightjs highlight"><code class="language-json hljs" data-lang="json">{
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "$id":"classpath:META-INF/schemas/llama.schema.json",
-  "title":"Llama",
-  "description":"A llama. &lt;4&gt;",
-  "type":"object",
-  "properties":{
-    "age":{
-      "description":"The age",
-      "type":"integer",
-      "minimum":0
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "classpath:META-INF/schemas/llama.schema.json",
+  "title": "Llama",
+  "description": "A llama.",
+  "type": "object",
+  "properties": {
+    "age": {
+      "description": "The age",
+      "type": "integer",
+      "minimum": 0
     },
-    "name":{
-      "description":"The name",
-      "type":"string",
-      "minLength":1
+    "name": {
+      "description": "The name",
+      "type": "string",
+      "minLength": 1
     }
-  },
-  "required":["age"]
+  }
 }</code></pre>
 </div>
 </div>
@@ -472,6 +548,22 @@ documentation and add <code>Serdeable</code> annotation to the bean.</td>
 
 <div class="paragraph">
 <p>This section explains the processes involved for creating JSON schema from Beans.</p>
+</div>
+<div class="openblock multi-language-text lang-scala">
+<div class="content">
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+In Scala, declare the properties of a bean with Java types: <code>java.util.List</code>, <code>java.util.Set</code> or <code>java.util.Map</code> for collections, and a <code>@Nullable</code> property, for example of type <code>java.lang.Double</code>, for an optional value. Scala collections and <code>Option</code> are described as objects with properties such as <code>empty</code>, not as arrays or optional values.
+</td>
+</tr>
+</table>
+</div>
+</div>
 </div>
 
 <h2 id="globalConfiguration"><a class="anchor" href="#globalConfiguration"></a>4.1 JSON Schema Configuration</h2>
@@ -495,6 +587,10 @@ tasks.withType(JavaCompile).configureEach {
 // For Groovy
 tasks.withType(GroovyCompile).configureEach {
     options.compilerArgs.add("-Amicronaut.jsonschema.baseUri=https://example.com/schemas") // (1)
+}
+// For Scala
+tasks.withType(ScalaCompile).configureEach {
+    scalaCompileOptions.additionalParameters.add("-P:micronaut-scala:micronaut.jsonschema.baseUri=https://example.com/schemas") // (1)
 }
 // For KSP
 ksp {
@@ -711,6 +807,22 @@ class RWBlackbird {
      */
     Double wingSpan
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">@JsonSchema(
+  title = "RedWingedBlackbird", // <b class="conum">(1)</b>
+  description = "A species of blackbird with red wings",
+  uri = "/red-winged-blackbird" // <b class="conum">(2)</b>
+)
+@Serdeable
+case class RWBlackbird(
+    @JsonPropertyDescription("The name")
+    name: String,
+    @JsonPropertyDescription("The wing span of the bird")
+    @Nullable wingSpan: java.lang.Double = null
+)</code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -1034,6 +1146,14 @@ for (ValidationMessage message : messages) {
 }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">val messages = validator.validate(Llama("", -1), classOf[Llama]) // <b class="conum">(1)</b>
+messages.forEach: message =&gt;
+  println(message.getMessage) // <b class="conum">(2)</b>
+  println(s"${message.getInstanceLocation} ${message.getKeyword}") // <b class="conum">(3)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -1061,6 +1181,16 @@ for (ValidationMessage message : messages) {
     "properties", Map.of("zip", Map.of("type", "string", "pattern", "^[0-9]{5}$"))
 );
 Set&lt;? extends ValidationMessage&gt; messages = validator.validate(Map.of("zip", "1234"), schema); // <b class="conum">(1)</b></code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">val schema = util.Map.of[String, Object](
+  "type", "object",
+  "required", util.List.of("city"),
+  "properties", util.Map.of("zip", util.Map.of("type", "string", "pattern", "^[0-9]{5}$"))
+)
+val messages = validator.validate(Map("zip" -&gt; "1234"), schema) // <b class="conum">(1)</b></code></pre>
 </div>
 </div>
 <div class="colist arabic">
@@ -1229,6 +1359,22 @@ Set&lt;? extends ValidationMessage&gt; messages = validator.validate(Map.of("zip
 <div class="paragraph">
 <p>JavaDoc on types and properties will be added to the description properties of schemas. This includes class, property
 descriptions and record parameter descriptions.</p>
+</div>
+<div class="openblock multi-language-text lang-scala">
+<div class="content">
+<div class="admonitionblock note">
+<table>
+<tr>
+<td class="icon">
+<i class="fa icon-note" title="Note"></i>
+</td>
+<td class="content">
+In Scala, the Scaladoc of a class is the description of its schema, and <code>@param</code> tags are kept in that text instead of describing the properties. Annotate a property with <code>@JsonPropertyDescription</code> to describe it.
+</td>
+</tr>
+</table>
+</div>
+</div>
 </div>
 
 <h2 id="validationAnnotations"><a class="anchor" href="#validationAnnotations"></a>4.7.2 Validation Annotations</h2>
@@ -1812,6 +1958,29 @@ SourceGeneratorConfig config = new SourceGeneratorConfigBuilder()
 File generated = javaGenerator.generate(config) // <b class="conum">(3)</b></code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">// create a generator with your chosen language
+val javaGenerator = SourceGenerator("JAVA")
+
+// Optional: can configure accepted URL references
+UrlLoader.setAllowedUrlPatterns(java.util.List.of("^https://.*/.*.schema.json$")) // <b class="conum">(1)</b>
+UrlLoader.addAllowedUrlPattern("^http://localhost:.*")
+
+// Optional: set up input file name
+val schemaFileName = "example.schema.json"
+SourceGenerator.setInputFileName(schemaFileName) // <b class="conum">(2)</b>
+
+val packageName = "com.example.temp" // Example package name
+val config = SourceGeneratorConfigBuilder()
+  .withOutputFolder(outputPath) // Define the base output path
+  .withOutputPackageName(packageName)
+  .withJsonFile(schemaFile)
+  .build()
+
+val generated = javaGenerator.generate(config) // <b class="conum">(3)</b></code></pre>
+</div>
+</div>
 <div class="colist arabic">
 <table>
 <tr>
@@ -1835,7 +2004,7 @@ File generated = javaGenerator.generate(config) // <b class="conum">(3)</b></cod
 <i class="fa icon-note" title="Note"></i>
 </td>
 <td class="content">
-The generator produces Java or Kotlin sources (<code>"JAVA"</code> or <code>"KOTLIN"</code>). Groovy and Python applications consume the generated Java beans as ordinary classes on the classpath.
+The generator produces Java or Kotlin sources (<code>"JAVA"</code> or <code>"KOTLIN"</code>). Groovy, Python and Scala applications consume the generated Java beans as ordinary classes on the classpath.
 </td>
 </tr>
 </table>
@@ -3186,7 +3355,7 @@ The source code generation decides which object type to use for representing the
 <i class="fa icon-note" title="Note"></i>
 </td>
 <td class="content">
-The beans of the examples below are generated as Java classes and used from Java, Kotlin, Groovy and Python alike.
+The beans of the examples below are generated as Java classes and used from Java, Kotlin, Groovy, Python and Scala alike.
 </td>
 </tr>
 </table>
@@ -3287,6 +3456,31 @@ fun mapCat() {
     cat.hasMate
     cat.resourceType == "Cat"
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">@Test
+def mapCat(): Unit =
+  val animal = jsonMapper.readValue(
+    """
+    {
+      "id": "0x",
+      "birthdate": "2000-01-01",
+      "name": "Micronaut",
+      "resourceType": "Cat",
+      "hasMate": true
+    }
+    """,
+    classOf[Animal]
+  )
+  val cat = assertInstanceOf(classOf[Cat], animal)
+
+  assertEquals("0x", cat.getId)
+  assertEquals("2000-01-01", cat.getBirthdate)
+  assertEquals("Micronaut", cat.getName)
+  assertEquals(true, cat.getHasMate)
+  assertEquals("Cat", cat.resourceType)</code></pre>
 </div>
 </div>
 <div class="paragraph">
@@ -3436,6 +3630,41 @@ fun testSerializeGeneratedAdditionalProperty(objectMapper: ObjectMapper) {
     then:
     result == inputData
 }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">@Test
+def testSerializeGeneratedAdditionalProperty(): Unit =
+  val inputData = """
+    {
+      "resourceType": "Dog",
+      "id": "0x",
+      "birthdate": "2000-01-01",
+      "name": "Micronaut",
+      "nickname": "Goodie",
+      "enemies": [
+      {
+          "resourceType": "Cat",
+          "id": "1x",
+          "birthdate": "2000-01-01",
+          "name": "Pegasus",
+          "hasMate": false
+      }, {
+          "resourceType": "Cat",
+          "id": "2x",
+          "birthdate": "2000-01-01",
+          "name": "Micro-Pego",
+          "hasMate": false
+      }],
+      "hasMate": true,
+      "ownerName": "Owner"
+    }
+    """.replaceAll("\\s", "")
+  val dog = jsonMapper.readValue(inputData, classOf[Dog])
+
+  val result = objectMapper.writeValueAsString(dog)
+  assertEquals(inputData, result)</code></pre>
 </div>
 </div>
 
@@ -3924,6 +4153,12 @@ Invalid configuration often causes application startup failures (for example if 
     }</code></pre>
 </div>
 </div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">  def logConfigurationErrors(): Unit =
+    configurationErrors.getCurrentErrors.forEach(println(_))</code></pre>
+</div>
+</div>
 <div class="paragraph">
 <p>By default, the first computed validation result is cached for the lifetime of the application context.</p>
 </div>
@@ -4257,6 +4492,24 @@ Implementations are discovered using <code>ServiceLoader</code> from the same cl
 
         return errors
     }</code></pre>
+</div>
+</div>
+<div class="listingblock multi-language-sample">
+<div class="content">
+<pre class="highlightjs highlight"><code class="language-scala hljs" data-lang="scala">  override def supportsPrefix(prefix: String): Boolean =
+    prefix == "jpa.default.properties"
+
+  override def validate(context: ConfigurationValidationContext): util.Set[ConfigurationError] =
+    val errors = util.LinkedHashSet[ConfigurationError]()
+
+    if !context.environment.containsProperty("datasources.default.url") then
+      errors.add(
+        ConfigurationError
+          .builder("datasources.default.url", "Required when jpa.default.properties is set")
+          .build()
+      )
+
+    errors</code></pre>
 </div>
 </div>
 <div class="paragraph">
