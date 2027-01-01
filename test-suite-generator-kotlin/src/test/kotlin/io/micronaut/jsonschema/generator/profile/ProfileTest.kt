@@ -30,8 +30,8 @@ class ProfileTest(private val objectMapper: ObjectMapper) {
 
     @Test
     fun nullableTypesAcceptNullAndValues() {
-        val parent = Profile(uuid, "Ann", null, null, null, listOf("a", null), Profile.Address("Main Street", "Basel"))
-        val profile = Profile(uuid, "Bob", "B", 4, parent, null, null)
+        val parent = Profile(uuid, "Ann", null, null, null, listOf("a", null), Profile.Address("Main Street", "Basel"), listOf(Profile.ListItem("Side Street", "Bern")))
+        val profile = Profile(uuid, "Bob", "B", 4, parent, null, null, null)
 
         assertEquals(profile, objectMapper.readValue(objectMapper.writeValueAsString(profile), Profile::class.java))
     }

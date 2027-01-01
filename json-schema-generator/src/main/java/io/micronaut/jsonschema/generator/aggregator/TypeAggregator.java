@@ -236,7 +236,7 @@ public final class TypeAggregator {
                     }
                 }
             }
-            typeDef = context.getDefinitionType(ref);
+            typeDef = context.getReferenceType(ref);
         } else if (schema.hasConstValue()) {
             Object constVal = schema.getConstValue();
             if (constVal instanceof Boolean) {

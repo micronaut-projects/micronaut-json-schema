@@ -54,6 +54,7 @@ class GeneratedTypesSpec extends Specification {
             "both": {"$ref": "#/$defs/Both"},
             "inline": {"allOf": [{"$ref": "#/$defs/Both"}, {"properties": {"c": {"type": "string"}}}]},
             "list": {"type": "array", "items": {"allOf": [{"$ref": "#/$defs/A"}, {"$ref": "#/$defs/B"}]}},
+            "stricter": {"allOf": [{"$ref": "#/$defs/A"}, {"required": ["a"]}]},
             "described": {"description": "An A", "allOf": [{"$ref": "#/$defs/A"}]}
           },
           "$defs": {
@@ -64,9 +65,10 @@ class GeneratedTypesSpec extends Specification {
         }''')
 
         then: "a reference that stands alone keeps the type of the definition"
-        types.Example.contains("Both both, Inline inline, List<List> list, A described")
+        types.Example.contains("Both both, Inline inline, List<ListItem> list, Stricter stricter, A described")
         types.Example.contains("record Inline( String c, @Size(min = 2) String id, String a, String b )")
-        types.Example.contains("record List( @Size(min = 2) String id, String a, String b )")
+        types.Example.contains("record ListItem( @Size(min = 2) String id, String a, String b )")
+        types.Example.contains("record Stricter( String id, @NotNull String a )")
         types.Both.contains("record Both( @Size(min = 2) String id, String a, String b )")
 
         and: "the definitions are unchanged"
@@ -83,14 +85,38 @@ class GeneratedTypesSpec extends Specification {
           "properties": {"a": {"$ref": "#/$defs/A"}},
           "$defs": {
             "A": {"allOf": [{"$ref": "#/$defs/B"}, {"properties": {"a": {"type": "string"}}}]},
-            "B": {"allOf": [{"$ref": "#/$defs/A"}, {"properties": {"b": {"type": "string"}}}]}
+            "B": {"allOf": [{"$ref": "#/$defs/C"}, {"properties": {"b": {"type": "string"}}}]},
+            "C": {"allOf": [{"$ref": "#/$defs/A"}, {"properties": {"c": {"type": "string"}}}]}
           }
         }''')
 
         then:
-        types.A.contains("String a")
-        types.A.contains("String b")
-        types.B.contains("String b")
+        ["A", "B", "C"].every { type ->
+            ["String a", "String b", "String c"].every { types[type].contains(it) }
+        }
+    }
+
+    void "the stricter limit applies to a property in several branches"() {
+        when:
+        def types = generate("""
+        {
+          "title": "Example",
+          "allOf": [${branches.join(", ")}],
+          "\$defs": {"Base": {"type": "object", "properties": {"id": {"type": "string", "minLength": 3, "maxLength": 9}}}}
+        }""")
+
+        then:
+        types.Example.contains("@Size(max = 7) @Size(min = 5) String id")
+
+        where:
+        branches << [
+            '{"$ref": "#/$defs/Base"}',
+            '{"properties": {"id": {"type": "string", "minLength": 2, "maxLength": 7}}}',
+            '{"properties": {"id": {"type": "string", "minLength": 5, "maxLength": 8}}}'
+        ].permutations() + [[
+            '{"properties": {"id": {"type": "string", "minLength": 5, "maxLength": 8}}}',
+            '{"properties": {"id": {"type": "string", "minLength": 2, "maxLength": 7}}}'
+        ]]
     }
 
     void "a definition of a string with a format has the type of the format"() {
@@ -155,16 +181,34 @@ class GeneratedTypesSpec extends Specification {
         {
           "title": "Example",
           "type": "object",
-          "properties": {"top": {"type": "string"}},
+          "properties": {"top": {"type": "string"}, "child": {"$ref": "#/$defs/example"}},
           "$defs": {"example": {"type": "object", "properties": {"nested": {"type": "string"}}}}
         }''', outputFileName)
 
         then:
-        types.keySet() == ["Example"] as Set
-        types.Example.contains("String top")
+        types.keySet() == ["Example", "ExampleDefinition"] as Set
+        types.Example.contains("record Example( String top, ExampleDefinition child )")
+        types.ExampleDefinition.contains("record ExampleDefinition( String nested )")
 
         where:
         outputFileName << [null, "Example"]
+    }
+
+    void "an output file name is enough for an input file without extension"() {
+        given:
+        def input = Files.writeString(output.resolve("schema"), '{"type": "object", "properties": {"name": {"type": "string"}}}')
+
+        when:
+        SourceGenerator.setInputFileName(null)
+        def generated = new SourceGenerator("JAVA").generate(new SourceGeneratorConfigBuilder()
+            .withJsonFile(input.toFile())
+            .withOutputFolder(output)
+            .withOutputFileName("Person")
+            .withOutputPackageName("example")
+            .build())
+
+        then:
+        generated.name == "Person.java"
     }
 
     void "a definition can refer to a definition that follows it"() {
@@ -244,7 +288,7 @@ class GeneratedTypesSpec extends Specification {
         {
           "title": "Example",
           "type": "object",
-          "required": ["text", "number", "nullableText", "nullableNumber", "nullableRef", "nullableDef", "list", "map", "self"],
+          "required": ["text", "number", "nullableText", "nullableNumber", "nullableRef", "nullableDef", "nullableObject", "list", "map", "self"],
           "properties": {
             "text": {"type": "string"},
             "number": {"type": "integer"},
@@ -252,6 +296,7 @@ class GeneratedTypesSpec extends Specification {
             "nullableNumber": {"type": ["integer", "null"]},
             "nullableRef": {"anyOf": [{"$ref": "#/$defs/Child"}, {"type": "null"}]},
             "nullableDef": {"$ref": "#/$defs/Alias"},
+            "nullableObject": {"$ref": "#/$defs/NullableChild"},
             "list": {"type": "array", "items": {"type": ["string", "null"]}},
             "map": {"type": "object", "additionalProperties": {"type": ["integer", "null"]}},
             "self": {"$ref": "#"},
@@ -266,7 +311,8 @@ class GeneratedTypesSpec extends Specification {
           "$defs": {
             "Alias": {"type": ["string", "null"]},
             "Short": {"type": "string", "maxLength": 3},
-            "Child": {"type": "object", "properties": {"name": {"type": "string"}}}
+            "Child": {"type": "object", "properties": {"name": {"type": "string"}}},
+            "NullableChild": {"type": ["object", "null"], "properties": {"name": {"type": "string"}}}
           }
         }''', null, "KOTLIN")
 
@@ -279,6 +325,7 @@ class GeneratedTypesSpec extends Specification {
             it.contains("val nullableNumber: Int?,")
             it.contains("val nullableRef: Child?,")
             it.contains("val nullableDef: String?,")
+            it.contains("val nullableObject: NullableChild?,")
             it.contains("val list: List<String?>,")
             it.contains("val map: Map<String, Int?>,")
             it.contains("val self: Example,")

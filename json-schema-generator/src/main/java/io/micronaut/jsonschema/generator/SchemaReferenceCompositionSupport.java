@@ -19,6 +19,7 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.jsonschema.model.Schema;
 import org.jspecify.annotations.Nullable;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -71,8 +72,8 @@ public final class SchemaReferenceCompositionSupport {
 
     /**
      * Add the members of the local definitions that an {@code allOf} refers to to the schema with the
-     * {@code allOf}, when a reference alone cannot represent it: the schema has properties of its own
-     * or refers to more than one definition.
+     * {@code allOf}, when a reference alone cannot represent it: the schema has properties of its own,
+     * requires more properties or refers to more than one definition.
      *
      * <p>Unlike {@link #prepareLocalCompositionReferences(Schema)}, this keeps every other reference, so that an
      * {@code allOf} that only wraps a reference, for example to add a description, still has the type of the
@@ -128,29 +129,65 @@ public final class SchemaReferenceCompositionSupport {
         if (!composed.add(schema) || !schema.hasAllOf()) {
             return;
         }
-        Set<Schema> definitions = Collections.newSetFromMap(new IdentityHashMap<>());
-        List<Schema> orderedDefinitions = new ArrayList<>();
+        List<Schema> definitions = new ArrayList<>();
         for (Schema branch : schema.getAllOf()) {
-            if (!branch.has$ref()) {
-                continue;
-            }
-            Schema definition = resolveObjectDefinition(branch, documentRoot);
-            if (definition == null) {
-                return;
-            }
-            if (definition != schema && definitions.add(definition)) {
-                orderedDefinitions.add(definition);
+            if (branch.has$ref()) {
+                Schema definition = resolveObjectDefinition(branch, documentRoot);
+                if (definition == null) {
+                    return;
+                }
+                if (definition != schema && !containsInstance(definitions, definition)) {
+                    definitions.add(definition);
+                }
             }
         }
-        if (orderedDefinitions.isEmpty() || orderedDefinitions.size() == 1 && !schema.hasProperties()) {
+        if (definitions.size() == 1 && !schema.hasProperties() && !requiresMore(schema, definitions.get(0), documentRoot)) {
             return;
         }
-        // loading the schema merged the reference of a branch into the schema
-        schema.set$ref(null);
-        for (Schema definition : orderedDefinitions) {
-            composeAllOf(definition, documentRoot, composed);
-            addObjectMembers(schema, definition);
+        // Collect everything that is included before adding it, because definitions can include each other.
+        List<Schema> included = new ArrayList<>();
+        definitions.forEach(definition -> collectIncluded(definition, documentRoot, included));
+        if (!definitions.isEmpty()) {
+            // loading the schema merged the reference of a branch into the schema
+            schema.set$ref(null);
         }
+        for (Schema branch : schema.getAllOf()) {
+            addObjectMembers(schema, branch);
+        }
+        for (Schema definition : included) {
+            if (definition != schema) {
+                addObjectMembers(schema, definition);
+            }
+        }
+    }
+
+    private static boolean requiresMore(Schema schema, Schema definition, Schema documentRoot) {
+        if (!schema.hasRequired()) {
+            return false;
+        }
+        List<Schema> included = new ArrayList<>();
+        collectIncluded(definition, documentRoot, included);
+        return !schema.getRequired().stream().allMatch(name ->
+            included.stream().anyMatch(other -> other.hasRequired() && other.getRequired().contains(name)));
+    }
+
+    private static void collectIncluded(Schema definition, Schema documentRoot, List<Schema> included) {
+        if (containsInstance(included, definition)) {
+            return;
+        }
+        included.add(definition);
+        if (definition.hasAllOf()) {
+            for (Schema branch : definition.getAllOf()) {
+                Schema other = branch.has$ref() ? resolveObjectDefinition(branch, documentRoot) : null;
+                if (other != null) {
+                    collectIncluded(other, documentRoot, included);
+                }
+            }
+        }
+    }
+
+    private static boolean containsInstance(List<Schema> schemas, Schema schema) {
+        return schemas.stream().anyMatch(other -> other == schema);
     }
 
     /**
@@ -201,7 +238,7 @@ public final class SchemaReferenceCompositionSupport {
 
     /**
      * Combine the keywords of two schemas of a property in a new schema.
-     * Where both have a keyword, the one of the refining schema applies.
+     * Where both have a limit, the stricter one applies. Otherwise, the keyword of the refining schema applies.
      */
     private static Schema refineProperty(Schema refining, Schema base) {
         if (refining == base) {
@@ -233,7 +270,29 @@ public final class SchemaReferenceCompositionSupport {
         if (refining.getNot() != null) {
             property.setNot(null);
         }
-        return property.merge(refining);
+        property.merge(refining);
+        property.setMinLength(stricter(base.getMinLength(), refining.getMinLength(), true));
+        property.setMaxLength(stricter(base.getMaxLength(), refining.getMaxLength(), false));
+        property.setMinItems(stricter(base.getMinItems(), refining.getMinItems(), true));
+        property.setMaxItems(stricter(base.getMaxItems(), refining.getMaxItems(), false));
+        property.setMinContains(stricter(base.getMinContains(), refining.getMinContains(), true));
+        property.setMaxContains(stricter(base.getMaxContains(), refining.getMaxContains(), false));
+        property.setMinimum(stricter(base.getMinimum(), refining.getMinimum(), true));
+        property.setMaximum(stricter(base.getMaximum(), refining.getMaximum(), false));
+        property.setExclusiveMinimum(stricter(base.getExclusiveMinimum(), refining.getExclusiveMinimum(), true));
+        property.setExclusiveMaximum(stricter(base.getExclusiveMaximum(), refining.getExclusiveMaximum(), false));
+        return property;
+    }
+
+    /**
+     * @return The higher of two lower limits or the lower of two upper limits
+     */
+    private static <T> @Nullable T stricter(@Nullable T base, @Nullable T refining, boolean lowerLimit) {
+        if (base instanceof Number && refining instanceof Number) {
+            int comparison = new BigDecimal(base.toString()).compareTo(new BigDecimal(refining.toString()));
+            return comparison > 0 == lowerLimit ? base : refining;
+        }
+        return refining != null ? refining : base;
     }
 
     /**

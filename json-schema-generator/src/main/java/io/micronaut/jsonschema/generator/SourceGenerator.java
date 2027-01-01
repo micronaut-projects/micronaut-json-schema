@@ -234,14 +234,10 @@ public final class SourceGenerator {
 
     private File generateSingleSchema(SourceGeneratorConfig config, Schema jsonSchema) throws IOException {
         if (config.outputFileName() != null && !config.outputFileName().isBlank()) {
-            var outputFileName = config.outputFileName();
-            // remove extension from file name if there is
-            if (config.outputFileName().contains(".")) {
-                outputFileName = outputFileName.substring(0, outputFileName.indexOf('.'));
-            }
+            var outputFileName = withoutExtension(config.outputFileName());
             File topLevelObject = generateFromSchema(jsonSchema, config.outputPath(), config.outputPackageName(), outputFileName);
             // The top level type can reference the types of definitions, whatever its own name is.
-            generateDefinitionTypes(jsonSchema, config.outputPath(), config.outputPackageName(), topLevelObject);
+            generateDefinitionTypes(jsonSchema, config.outputPath(), config.outputPackageName());
             return topLevelObject;
         } else {
             return generateDefinitions(jsonSchema, config.outputPath(), config.outputPackageName());
@@ -250,9 +246,9 @@ public final class SourceGenerator {
 
     private void saveDefinitions(Schema jsonSchema) {
         String currentInputFileName = Objects.requireNonNull(inputFileName);
-        String title = jsonSchema.getTitle();
-        String schemaName = title != null ? title : currentInputFileName.substring(0, currentInputFileName.indexOf('.'));
-        String finalSchemaName = getClassName(schemaName);
+        String outputFileName = context.getConfiguration().outputFileName();
+        String finalSchemaName = outputFileName != null && !outputFileName.isBlank()
+            ? withoutExtension(outputFileName) : getTopLevelName(jsonSchema, currentInputFileName);
 
         // save all definition and oneOf types
         List<Schema> oneOfs = jsonSchema.getOneOf();
@@ -272,6 +268,10 @@ public final class SourceGenerator {
         Map<String, Schema> defs = jsonSchema.get$defs();
         if (defs != null && !defs.isEmpty()) {
             definitionsInReferenceOrder(defs).forEach((s, schema) -> {
+                if (!s.equals("//") && !jsonSchema.has$ref() && getClassName(s).equals(finalSchemaName)) {
+                    // the top level type has this name already
+                    context.setDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + s, finalSchemaName + "Definition");
+                }
                 if (s.equals("//")) {
                     if (!jsonSchema.hasDescription()) {
                         jsonSchema.setDescription(String.valueOf(schema));
@@ -288,6 +288,16 @@ public final class SourceGenerator {
             });
         }
         context.addDefinition(currentInputFileName + "#/" + finalSchemaName, jsonSchema);
+    }
+
+    private static String getTopLevelName(Schema jsonSchema, String inputFileName) {
+        String title = jsonSchema.getTitle();
+        return getClassName(title != null ? title : withoutExtension(inputFileName));
+    }
+
+    private static String withoutExtension(String fileName) {
+        int extension = fileName.indexOf('.');
+        return extension < 0 ? fileName : fileName.substring(0, extension);
     }
 
     /**
@@ -330,17 +340,15 @@ public final class SourceGenerator {
     private File generateDefinitions(Schema jsonSchema, Path outputPath, String packageName) throws IOException {
         // generate top level schema
         String currentInputFileName = Objects.requireNonNull(inputFileName);
-        String title = jsonSchema.getTitle();
-        String schemaName = title != null ? title : currentInputFileName.substring(0, currentInputFileName.indexOf('.'));
-        schemaName = getClassName(schemaName);
+        String schemaName = getTopLevelName(jsonSchema, currentInputFileName);
 
         File topLevelObject = generateFromSchema(jsonSchema, outputPath, packageName, schemaName);
 
-        generateDefinitionTypes(jsonSchema, outputPath, packageName, topLevelObject);
+        generateDefinitionTypes(jsonSchema, outputPath, packageName);
         return topLevelObject;
     }
 
-    private void generateDefinitionTypes(Schema jsonSchema, Path outputPath, String packageName, @Nullable File topLevelObject) throws IOException {
+    private void generateDefinitionTypes(Schema jsonSchema, Path outputPath, String packageName) throws IOException {
         // generate classes in definitions and oneOfs
         Map<String, Schema> defs = jsonSchema.get$defs();
         if (defs != null) {
@@ -352,12 +360,9 @@ public final class SourceGenerator {
                     // A definition that only refers to another document has no type of its own.
                     return !definition.getKey().equals("//") && context.hasDefinition(key) && context.isDefinitionClass(key);
                 })
-                // A definition with the name of the top level type must not overwrite it.
-                .filter(definition -> topLevelObject == null
-                    || !topLevelObject.getName().equals(getFileName(definition.getValue(), Optional.of(getClassName(definition.getKey())))))
                 .forEach(definition -> {
                     try {
-                        var className = getClassName(definition.getKey());
+                        var className = context.getDefinitionClassName(inputFileName + DEF_SCHEMA_REF_PREFIX + definition.getKey());
                         generateFromSchema(definition.getValue(), outputPath, packageName, className);
                     } catch (IOException e) {
                         throw new RuntimeException(e);
@@ -832,7 +837,10 @@ public final class SourceGenerator {
             items.setNullable(true);
         }
         boolean nullable = TypeAggregator.isNullable(items, true);
-        TypeDef propertyType = getPropertyType(objectBuilder, items, propertyName);
+        Class<?> listType = schema.isUniqueItems() != null && schema.isUniqueItems() ? Set.class : List.class;
+        // a nested type with the name of the collection would hide the collection
+        String itemName = getClassName(propertyName).equals(listType.getSimpleName()) ? propertyName + "Item" : propertyName;
+        TypeDef propertyType = getPropertyType(objectBuilder, items, itemName);
         if (propertyType instanceof TypeDef.Primitive primitive) {
             propertyType = primitive.wrapperType();
         }
@@ -841,7 +849,7 @@ public final class SourceGenerator {
             propertyType = TypeAggregator.makeNullable(propertyType);
         }
         return TypeDef.parameterized(
-            (schema.isUniqueItems() != null && schema.isUniqueItems()) ? Set.class : List.class,
+            listType,
             TypeAggregator.annotate(propertyType, annotations));
     }
 
