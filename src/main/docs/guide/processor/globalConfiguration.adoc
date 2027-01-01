@@ -6,6 +6,9 @@ include::src/main/docs/guide/processor/annotationProcessorOption.html[]
 
 <1> Set the base URL for all the schemas. It will be prepended to all relative schema URLs.
 
+[.lang-typescript]
+NOTE: For TypeScript, pass the options to the TypeScript compile tool instead: `-Amicronaut.jsonschema.baseUri=https://example.com/schemas`.
+
 With the previous configuration, the following file will be created on the classpath: `META-INF/schemas/llama.schema.json`.
 
 [source,json]
